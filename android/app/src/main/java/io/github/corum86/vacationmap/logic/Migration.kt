@@ -1,5 +1,6 @@
 package io.github.corum86.vacationmap.logic
 
+import io.github.corum86.vacationmap.model.AttractionVisit
 import io.github.corum86.vacationmap.model.CURRENT_DATA_VERSION
 import io.github.corum86.vacationmap.model.Destination
 import io.github.corum86.vacationmap.model.LatLng
@@ -89,6 +90,21 @@ private fun parseRouteInfo(value: JsonElement?): RouteInfo? {
     )
 }
 
+/** The records of things done; null when there are none. */
+private fun parseAttractionVisits(value: JsonElement?): Map<String, AttractionVisit>? {
+    val o = value.obj() ?: return null
+    val visits = o.mapNotNull { (name, raw) ->
+        val v = raw.obj() ?: return@mapNotNull null
+        val visit = AttractionVisit(
+            visitedOn = v["visitedOn"].str()?.takeIf(::isIsoDate),
+            rating = v["rating"].num()?.toInt()?.takeIf { it in 1..5 },
+            note = v["note"].str()?.takeIf { it.isNotBlank() },
+        )
+        if (visit == AttractionVisit()) null else name to visit
+    }.toMap()
+    return visits.takeIf { it.isNotEmpty() }
+}
+
 private fun parseDestination(value: JsonElement): Destination? {
     val o = value.obj() ?: return null
     return Destination(
@@ -110,6 +126,7 @@ private fun parseDestination(value: JsonElement): Destination? {
                 photos = parsePhotos(v["photos"]),
             )
         },
+        attractionVisits = parseAttractionVisits(o["attractionVisits"]),
     )
 }
 
@@ -208,7 +225,8 @@ fun sanitizeSuggestions(value: JsonElement?): List<PlaceSuggestion> =
 
 /**
  * Make a stored trip safe to use: valid ordered dates within the length
- * limit, and a plan that only references existing destinations, at most
+ * limit, and a plan that only references existing destinations (or the
+ * home base, BASE_STOP_ID, which the web app plans days at), at most
  * once per day. Dates stored as null stay null (the traveller cleared them);
  * missing or broken ones, as in data that has no trip yet, become a week
  * starting today.
@@ -221,7 +239,7 @@ internal fun sanitizeTrip(trip: LooseTrip?, destinationIds: Set<String>): Trip {
         name = trip?.name ?: "",
         startDate = if (undated) null else startDate,
         endDate = if (undated) null else clampTripEnd(startDate, rawEnd),
-        plan = trip?.plan.orEmpty().map { ids -> ids.filter { it in destinationIds }.distinct() },
+        plan = trip?.plan.orEmpty().map { ids -> ids.filter { it == BASE_STOP_ID || it in destinationIds }.distinct() },
         preferences = sanitizePreferences(trip?.preferences),
         suggestions = sanitizeSuggestions(trip?.suggestions).takeIf { it.isNotEmpty() },
     )
@@ -236,7 +254,17 @@ fun migrateVacationMapData(raw: JsonElement?): VacationMapData {
     if (!isValidVacationMapData(raw)) throw InvalidVacationDataException()
     val root = raw as JsonObject
     val mainLocation = root["mainLocation"].obj()?.let { main ->
-        parseLatLng(main["location"])?.let { MainLocation(name = main["name"].str() ?: "", location = it) }
+        parseLatLng(main["location"])?.let {
+            MainLocation(
+                name = main["name"].str() ?: "",
+                location = it,
+                attractions = main["attractions"].arr().orEmpty().mapNotNull { a -> a.str() },
+                photos = parsePhotos(main["photos"]),
+                links = parseLinks(main["links"]),
+                notes = main["notes"].str(),
+                attractionVisits = parseAttractionVisits(main["attractionVisits"]),
+            )
+        }
     }
     val destinations = root["destinations"].arr().orEmpty().mapNotNull(::parseDestination).distinctBy { it.id }
     // older data lacks the trip entirely, or holds it in the v2 shape

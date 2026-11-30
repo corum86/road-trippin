@@ -29,12 +29,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -102,18 +106,29 @@ fun MapScreen(
     onDisplayModeChange: (RouteDisplayMode) -> Unit,
     onOpenDetail: (String) -> Unit,
     onAdd: () -> Unit,
+    onOpenPlanner: () -> Unit,
 ) {
     val t = LocalTranslator.current
     val services = LocalServices.current
     val store = services.store
     val storeState by store.state.collectAsState()
     val selected = data.destinations.firstOrNull { it.id == storeState.selectedDestinationId }
+    // no places yet: the map invites to the trip planner, like the Trip screen
+    val noPlaces = data.destinations.isEmpty()
+    // that card's height follows its text
+    var planCardHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
     val lang by services.language.lang.collectAsState()
 
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val points = remember(data.mainLocation, data.destinations) { mapPoints(data.mainLocation, data.destinations) }
     // keep pins clear of the floating top bar and the bottom carousel / card
-    val fitPadding = MapPadding(top = 100f + statusBar.value, right = 40f, bottom = 150f, left = 40f)
+    val fitPadding = MapPadding(
+        top = 100f + statusBar.value,
+        right = 40f,
+        bottom = if (noPlaces) planCardHeight.value + 58f else 150f,
+        left = 40f,
+    )
     val mapState = rememberMapState(data)
 
     Box(Modifier.fillMaxSize()) {
@@ -128,11 +143,20 @@ fun MapScreen(
             onHomeClick = { store.setSelectedDestination(null) },
             onMapClick = { store.setSelectedDestination(null) },
         )
-        FitToPoints(mapState, points, fitPadding, fitKey = points)
+        // the home base is fitted above the plan-a-trip card, so wait for its height
+        if (!noPlaces || planCardHeight > 0.dp) FitToPoints(mapState, points, fitPadding, fitKey = points)
         KeepInView(mapState, selected?.location, fitPadding.copy(bottom = 200f))
 
         // the map's credit stays visible just above the carousel / selected card
-        val attributionBottom by animateDpAsState(if (selected != null) 168.dp else 110.dp, tween(200), label = "attribution")
+        val attributionBottom by animateDpAsState(
+            when {
+                selected != null -> 168.dp
+                noPlaces -> planCardHeight + 18.dp
+                else -> 110.dp
+            },
+            tween(200),
+            label = "attribution",
+        )
         MapAttribution(Modifier.align(Alignment.BottomEnd).padding(bottom = attributionBottom))
 
         TopBar(
@@ -153,6 +177,18 @@ fun MapScreen(
                 onClose = { store.setSelectedDestination(null) },
                 onDetails = { onOpenDetail(selected.id) },
                 modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
+            )
+        } else if (noPlaces) {
+            PlanTripCard(
+                home = data.mainLocation,
+                onOpenPlanner = onOpenPlanner,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(12.dp)
+                    .onSizeChanged { planCardHeight = with(density) { it.height.toDp() } }
+                    .riseIn()
+                    .shadowLg(20.dp),
+                onAdd = onAdd,
             )
         } else {
             Carousel(
@@ -222,6 +258,17 @@ private fun TopBar(
     }
 }
 
+/** A card over the map fades in while rising into place. */
+@Composable
+private fun Modifier.riseIn(): Modifier {
+    val rise = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { rise.animateTo(1f, tween(250, easing = EmphasizedEasing)) }
+    return graphicsLayer {
+        alpha = rise.value
+        translationY = (1 - rise.value) * 16.dp.toPx()
+    }
+}
+
 @Composable
 private fun SelectedCard(
     dest: Destination,
@@ -231,15 +278,10 @@ private fun SelectedCard(
     modifier: Modifier = Modifier,
 ) {
     val t = LocalTranslator.current
-    val rise = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { rise.animateTo(1f, tween(250, easing = EmphasizedEasing)) }
     Column(
         modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                alpha = rise.value
-                translationY = (1 - rise.value) * 16.dp.toPx()
-            }
+            .riseIn()
             .shadowLg(22.dp)
             .background(VmColors.Surface, RoundedCornerShape(22.dp))
             .padding(14.dp),

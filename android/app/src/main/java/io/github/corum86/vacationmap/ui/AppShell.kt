@@ -49,13 +49,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.corum86.vacationmap.data.AppServices
 import io.github.corum86.vacationmap.data.LocalServices
-import io.github.corum86.vacationmap.data.SyncStatus
 import io.github.corum86.vacationmap.data.saveImageToPictures
 import io.github.corum86.vacationmap.i18n.LocalTranslator
 import io.github.corum86.vacationmap.i18n.Translator
 import io.github.corum86.vacationmap.logic.ExportOptions
 import io.github.corum86.vacationmap.logic.RouteDisplayMode
 import io.github.corum86.vacationmap.logic.exportAspectLabel
+import io.github.corum86.vacationmap.logic.tripResearchFocus
 import io.github.corum86.vacationmap.logic.unscheduledDestinations
 import io.github.corum86.vacationmap.map.exportLayoutSize
 import io.github.corum86.vacationmap.map.renderMapImage
@@ -72,6 +72,7 @@ import io.github.corum86.vacationmap.net.GeminiApiKeyMissingException
 import io.github.corum86.vacationmap.ui.screens.AddToDaySheet
 import io.github.corum86.vacationmap.ui.screens.AiResearchScreen
 import io.github.corum86.vacationmap.ui.screens.AiSearchButton
+import io.github.corum86.vacationmap.ui.screens.BaseDetailScreen
 import io.github.corum86.vacationmap.ui.screens.ConfirmRequest
 import io.github.corum86.vacationmap.ui.screens.DestinationDetailScreen
 import io.github.corum86.vacationmap.ui.screens.LocationFormKind
@@ -88,6 +89,7 @@ import io.github.corum86.vacationmap.ui.screens.TripScreen
 import io.github.corum86.vacationmap.ui.theme.VacationMapTheme
 import io.github.corum86.vacationmap.ui.theme.VmColors
 import io.github.corum86.vacationmap.ui.wizard.TripWizard
+import io.github.corum86.vacationmap.ui.wizard.baseAsDestination
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -113,6 +115,9 @@ sealed interface Layer {
     data class DestinationForm(val id: String?) : Layer
 
     data object HomeForm : Layer
+
+    /** the home base's things to do */
+    data object Base : Layer
 
     data object Pick : Layer
 
@@ -170,7 +175,7 @@ fun AppShell() {
     val services = LocalServices.current
     val store = services.store
     val state by store.state.collectAsState()
-    val syncStatus by services.cloudSync.status.collectAsState()
+    val account by services.cloudSync.user.collectAsState()
     val context = LocalContext.current
     val density = LocalDensity.current
     val fontFamilyResolver = LocalFontFamilyResolver.current
@@ -282,18 +287,26 @@ fun AppShell() {
         push(Layer.Planner)
     }
 
-    /** Research every destination with AI, one after the other, then open the review of what was found. */
+    /**
+     * Research the home base and every destination with AI, one after the
+     * other, then open the review of what was found.
+     */
     fun researchAll() {
-        val destinations = data.destinations
+        // the home base first, then every saved place
+        val home = data.mainLocation
+        val destinations = listOfNotNull(home?.let(::baseAsDestination)) + data.destinations
         if (researchProgress != null || destinations.isEmpty()) return
         researchProgress = ResearchProgress(0, destinations.size)
         scope.launch {
             try {
                 val results = ArrayList<DestinationAiResult>()
+                // tailored to the answers of the last planner run, when there was one
+                val focus = tripResearchFocus(data.trip)
                 for ((i, dest) in destinations.withIndex()) {
                     // the free Gemini tier allows only a few requests a minute
                     if (i > 0) delay(DELAY_BETWEEN_DESTINATIONS_MS)
-                    results += services.gemini.fetchAiFindingsForDestination(dest, lang.code)
+                    val base = home != null && i == 0
+                    results += services.gemini.fetchAiFindingsForDestination(dest, lang.code, focus, base)
                     researchProgress = ResearchProgress(i + 1, destinations.size)
                 }
                 push(Layer.AiResearch(results))
@@ -352,6 +365,12 @@ fun AppShell() {
                     searchNear = searchNear,
                     onClose = { back() },
                 )
+            }
+
+            Layer.Base -> {
+                // gone if another device cleared the map meanwhile
+                val home = data.mainLocation ?: return
+                BaseDetailScreen(home, onBack = { back() }, onEdit = ::openHomeForm)
             }
 
             Layer.HomeForm -> LocationFormScreen(
@@ -448,11 +467,12 @@ fun AppShell() {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { contentSize = it }) {
                 when (tab) {
-                    Tab.Map -> MapScreen(data, displayMode, { displayMode = it }, ::openDetail, ::openAdd)
-                    Tab.Places -> PlacesScreen(data, ::openDetail, ::openAdd) {
+                    Tab.Map -> MapScreen(data, displayMode, { displayMode = it }, ::openDetail, ::openAdd, ::openPlanner)
+                    Tab.Places -> PlacesScreen(data, ::openDetail, { push(Layer.Base) }, ::openAdd, searching = researchProgress != null) {
                         // without a key there is nothing to research with
                         if (services.gemini.isConfigured) {
-                            AiSearchButton(researchProgress, enabled = data.destinations.isNotEmpty(), onClick = ::researchAll)
+                            val anything = data.mainLocation != null || data.destinations.isNotEmpty()
+                            AiSearchButton(researchProgress, enabled = anything, onClick = ::researchAll)
                         }
                     }
                     Tab.Trip -> TripScreen(
@@ -480,9 +500,8 @@ fun AppShell() {
                         onExportOptionsChange = { exportOptions = it },
                         exporting = exportJob != null,
                         onExport = { exportJob = exportOptions },
-                        onEditHome = ::openHomeForm,
                         onReset = {
-                            val synced = if (syncStatus != SyncStatus.Unavailable) " " + t("data.confirmResetSynced") else ""
+                            val synced = if (account != null) " " + t("data.confirmResetSynced") else ""
                             push(
                                 Layer.Confirm(
                                     ConfirmRequest(t("data.confirmResetTitle"), t("data.confirmReset") + synced, t("data.confirmResetAction")) {
@@ -492,7 +511,6 @@ fun AppShell() {
                                 ),
                             )
                         },
-                        onConfirm = { request -> push(Layer.Confirm(request)) },
                     )
                 }
 

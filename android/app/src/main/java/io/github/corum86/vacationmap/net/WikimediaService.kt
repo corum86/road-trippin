@@ -1,5 +1,6 @@
 package io.github.corum86.vacationmap.net
 
+import io.github.corum86.vacationmap.logic.Interest
 import io.github.corum86.vacationmap.model.Destination
 import io.github.corum86.vacationmap.model.LatLng
 import kotlinx.coroutines.CancellationException
@@ -29,11 +30,15 @@ data class AiFinding(
     val text: String,
     val photo: AiPhoto? = null,
     val link: AiLink? = null,
+    /** the traveller's interests it serves, when research was tailored to any */
+    val fits: List<Interest> = emptyList(),
 )
 
 data class DestinationAiResult(
     val destinationId: String,
     val destinationName: String,
+    /** the home base rather than a saved place: its findings are saved to the base */
+    val base: Boolean = false,
     /** null on success */
     val error: String? = null,
     /** the sights were checked with Google Search, not only recalled by the model */

@@ -56,7 +56,10 @@ class SourceChecksTest {
             }
             for (must in MustHave.entries) add("wizard.must.${must.id}")
             for (level in 1..3) add("wizard.budget.$level")
-            for (status in SyncStatus.entries) if (status != SyncStatus.Unavailable) add("sync.status.${status.id}")
+            // the two states without an account have no status line
+            for (status in SyncStatus.entries) {
+                if (status != SyncStatus.Unavailable && status != SyncStatus.SignedOut) add("sync.status.${status.id}")
+            }
         }
         assertEquals(emptyList<String>(), built.filter { it !in keys })
     }
@@ -76,10 +79,10 @@ class SourceChecksTest {
         // animation and layout labels
         "angle", "attribution", "nav", "spinner",
         // translation parameters
-        "a", "b", "g", "home", "i", "k", "km", "l", "m", "n", "name", "q", "r", "t", "v", "caption",
+        "a", "b", "email", "g", "home", "i", "k", "km", "l", "m", "n", "name", "q", "r", "t", "v", "caption",
         "completed", "current", "total",
-        // keys of remembered state
-        "all", "pick",
+        // keys of remembered state and ids
+        "all", "pick", "base",
         // words quoted in comments
         "emphasized", "free",
     )

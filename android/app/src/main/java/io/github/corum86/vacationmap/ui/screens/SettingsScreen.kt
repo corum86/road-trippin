@@ -1,6 +1,5 @@
 package io.github.corum86.vacationmap.ui.screens
 
-import android.content.ClipData
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -21,9 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,20 +33,18 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.corum86.vacationmap.data.ConnectResult
 import io.github.corum86.vacationmap.data.LocalServices
+import io.github.corum86.vacationmap.data.SignInResult
 import io.github.corum86.vacationmap.data.SyncStatus
 import io.github.corum86.vacationmap.data.readTextFile
 import io.github.corum86.vacationmap.data.writeTextFile
@@ -72,13 +67,10 @@ import io.github.corum86.vacationmap.ui.components.VmTextFieldSmall
 import io.github.corum86.vacationmap.ui.components.card
 import io.github.corum86.vacationmap.ui.theme.VmColors
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
-import java.util.Locale
 
 private val QUALITIES = listOf(2, 3, 4)
-private const val COPIED_MS = 2000L
 
 // exported files are meant to be read (and edited) by people too
 private val PrettyJson = Json(AppJson) {
@@ -89,7 +81,7 @@ private val PrettyJson = Json(AppJson) {
 /** A question the shell asks in a dialog before running `onConfirm`. */
 class ConfirmRequest(val title: String, val body: String?, val confirmLabel: String, val onConfirm: () -> Unit)
 
-/** The Settings tab: home base, language, map image export, cloud sync and data. */
+/** The Settings tab: account, language, map image export and data. */
 @Composable
 fun SettingsScreen(
     data: VacationMapData,
@@ -97,16 +89,14 @@ fun SettingsScreen(
     onExportOptionsChange: (ExportOptions) -> Unit,
     exporting: Boolean,
     onExport: () -> Unit,
-    onEditHome: () -> Unit,
     onReset: () -> Unit,
-    onConfirm: (ConfirmRequest) -> Unit,
 ) {
     val t = LocalTranslator.current
     val services = LocalServices.current
     val lang by services.language.lang.collectAsState()
     val syncStatus by services.cloudSync.status.collectAsState()
-    val cloudSync = syncStatus != SyncStatus.Unavailable
-    val home = data.mainLocation
+    val accounts = syncStatus != SyncStatus.Unavailable
+    val signedIn = services.cloudSync.user.collectAsState().value != null
 
     Column(
         Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 110.dp),
@@ -115,33 +105,10 @@ fun SettingsScreen(
         // the sections' gap follows the title, so it brings no bottom padding of its own
         ScreenTitle(t("tabs.settings"), bottomPadding = 0.dp)
 
-        SettingsSection(t("form.homeBase")) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .card()
-                    .clickable(role = Role.Button, onClick = onEditHome)
-                    .padding(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                HomeBadge(40.dp)
-                Column(Modifier.weight(1f)) {
-                    if (home != null) {
-                        VmText(home.name, size = 14.sp, weight = FontWeight.SemiBold)
-                        VmText(
-                            String.format(Locale.ROOT, "%.5f, %.5f", home.location.lat, home.location.lng),
-                            size = 12.sp,
-                            color = VmColors.TextMuted,
-                            style = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
-                        )
-                    } else {
-                        VmText(t("settings.homeUnset"), size = 14.sp, weight = FontWeight.SemiBold)
-                        VmText(t("settings.homeUnsetHint"), size = 12.sp, color = VmColors.TextMuted)
-                    }
-                }
-                Icon(if (home != null) "edit" else "add_location_alt", size = 20.dp, tint = VmColors.TextMuted)
+        if (accounts) {
+            SettingsSection(t("account.title")) {
+                AccountCard(syncStatus)
+                if (!signedIn) SettingsHint(t("account.hint"))
             }
         }
 
@@ -184,16 +151,9 @@ fun SettingsScreen(
             }
         }
 
-        if (cloudSync) {
-            SettingsSection(t("sync.title")) {
-                CloudSyncCard(syncStatus, onConfirm)
-                SettingsHint(t("sync.hint"))
-            }
-        }
-
         SettingsSection(t("settings.data")) {
             DataControls(data, onReset)
-            if (!cloudSync) SettingsHint(t("settings.dataHint"))
+            if (!signedIn) SettingsHint(t("settings.dataHint"))
         }
     }
 }
@@ -259,92 +219,199 @@ private fun RowScope.OptionButton(
     }
 }
 
-/** Cloud save status, this device's sync code, and switching to another device's code. */
-@Composable
-private fun CloudSyncCard(status: SyncStatus, onConfirm: (ConfirmRequest) -> Unit) {
-    val t = LocalTranslator.current
-    val sync = LocalServices.current.cloudSync
-    val syncCode by sync.syncCode.collectAsState()
-    val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
-    var code by remember { mutableStateOf("") }
-    var copied by remember { mutableStateOf(false) }
-    var connecting by remember { mutableStateOf(false) }
-    var connectError by remember { mutableStateOf<String?>(null) }
+private fun signInErrorKey(result: SignInResult): String = when (result) {
+    SignInResult.InvalidEmail -> "account.error.invalidEmail"
+    SignInResult.WeakPassword -> "account.error.weakPassword"
+    SignInResult.EmailTaken -> "account.error.emailTaken"
+    SignInResult.InvalidCredentials -> "account.error.invalidCredentials"
+    SignInResult.UseGoogle -> "account.error.useGoogle"
+    SignInResult.UsePassword -> "account.error.usePassword"
+    SignInResult.TooManyAttempts -> "account.error.tooManyAttempts"
+    SignInResult.GoogleFailed -> "account.error.google"
+    SignInResult.Outdated -> "sync.status.outdated"
+    SignInResult.Ok, SignInResult.Conflict, SignInResult.Failed -> "account.error.failed"
+}
 
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(COPIED_MS)
-            copied = false
+/**
+ * The account: signing in or up while signed out, and the cloud save status
+ * with a way out while signed in.
+ */
+@Composable
+private fun AccountCard(status: SyncStatus) {
+    val t = LocalTranslator.current
+    val services = LocalServices.current
+    val sync = services.cloudSync
+    val context = LocalContext.current
+    val user by sync.user.collectAsState()
+    val expired by sync.expired.collectAsState()
+    val conflict by sync.conflict.collectAsState()
+    val googleClientId by sync.googleClientId.collectAsState()
+    val scope = rememberCoroutineScope()
+    var registering by remember { mutableStateOf(false) }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var confirmingSignOut by remember { mutableStateOf(false) }
+
+    fun run(request: suspend () -> SignInResult?) {
+        error = null
+        busy = true
+        scope.launch {
+            try {
+                when (val result = request()) {
+                    // null: the user backed out of it
+                    null -> Unit
+                    SignInResult.Ok, SignInResult.Conflict -> password = ""
+                    else -> error = signInErrorKey(result)
+                }
+            } finally {
+                busy = false
+            }
         }
     }
 
-    val tone = when (status) {
-        SyncStatus.Synced -> Color(0xFF16A34A)
-        SyncStatus.Connecting, SyncStatus.Saving -> VmColors.TextMuted
-        else -> VmColors.Amber
+    fun submit() {
+        if (busy || email.isBlank() || password.isEmpty()) return
+        run { if (registering) sync.register(email, password) else sync.signIn(email, password) }
     }
 
-    fun connect() {
-        connectError = null
-        onConfirm(
-            ConfirmRequest(title = t("sync.connect"), body = t("sync.confirmConnect"), confirmLabel = t("sync.connect")) {
-                connecting = true
-                scope.launch {
-                    try {
-                        when (sync.connect(code)) {
-                            ConnectResult.Ok -> code = ""
-                            ConnectResult.Invalid -> connectError = "sync.invalidCode"
-                            ConnectResult.NotFound -> connectError = "sync.notFound"
-                            ConnectResult.Outdated -> connectError = "sync.status.outdated"
-                            ConnectResult.Failed -> connectError = "sync.connectFailed"
-                        }
-                    } finally {
-                        connecting = false
-                    }
-                }
-            },
-        )
+    fun signInWithGoogle(clientId: String) = run {
+        val credential = try {
+            services.googleSignIn.idToken(context, clientId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // no Google Play services, no Google account, or this build isn't registered with Google
+            return@run SignInResult.GoogleFailed
+        }
+        credential?.let { sync.signInWithGoogle(it) }
+    }
+
+    fun signOut() {
+        error = null
+        busy = true
+        scope.launch {
+            try {
+                if (!sync.signOut()) error = "account.error.signOutFailed"
+            } finally {
+                busy = false
+                confirmingSignOut = false
+            }
+        }
     }
 
     Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).background(tone, CircleShape))
-            VmText(t("sync.status.${status.id}"), size = 13.sp, weight = FontWeight.SemiBold, color = tone)
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            VmText(t("sync.code"), size = 13.sp, weight = FontWeight.SemiBold, color = VmColors.TextMuted)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                VmText(
-                    syncCode,
-                    Modifier.weight(1f),
-                    size = 12.sp,
-                    style = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
+        val account = user
+        val waiting = conflict
+        if (account != null) {
+            val tone = when (status) {
+                SyncStatus.Synced -> Color(0xFF16A34A)
+                SyncStatus.Connecting, SyncStatus.Saving -> VmColors.TextMuted
+                else -> VmColors.Amber
+            }
+            if (status != SyncStatus.SignedOut && status != SyncStatus.Unavailable) {
+                StatusLine(t("sync.status.${status.id}"), tone)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                VmText(t("account.signedInAs"), size = 13.sp, weight = FontWeight.SemiBold, color = VmColors.TextMuted)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    VmText(account.email, Modifier.weight(1f), size = 14.sp, weight = FontWeight.SemiBold)
+                    if (!confirmingSignOut) OptionButton(t("account.signOut"), wrap = true) { confirmingSignOut = true }
+                }
+            }
+            if (confirmingSignOut) {
+                val unsaved = if (status != SyncStatus.Synced) " " + t("account.confirmSignOutUnsaved") else ""
+                InlineConfirm(
+                    title = null,
+                    body = t("account.confirmSignOut") + unsaved,
+                    confirmLabel = t("account.signOut"),
+                    enabled = !busy,
+                    onCancel = { confirmingSignOut = false },
+                    onConfirm = ::signOut,
                 )
-                OptionButton(if (copied) t("sync.copied") else t("sync.copy"), wrap = true) {
-                    scope.launch {
-                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("sync code", syncCode)))
-                        copied = true
-                    }
+            }
+        } else if (waiting != null) {
+            InlineConfirm(
+                title = t("account.conflictTitle"),
+                body = t("account.conflict", "email" to waiting.email),
+                confirmLabel = t("account.conflictAction"),
+                onCancel = { sync.resolveConflict(false) },
+                onConfirm = { sync.resolveConflict(true) },
+            )
+        } else {
+            if (expired) StatusLine(t("account.expired"), VmColors.Amber)
+            Segmented(
+                options = listOf(SegmentOption(false, t("account.signIn")), SegmentOption(true, t("account.register"))),
+                selected = registering,
+                onSelect = {
+                    registering = it
+                    error = null
+                },
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                VmTextFieldSmall(
+                    email,
+                    { email = it },
+                    placeholder = t("account.email"),
+                    keyboardType = KeyboardType.Email,
+                    capitalization = KeyboardCapitalization.None,
+                )
+                VmTextFieldSmall(
+                    password,
+                    { password = it },
+                    placeholder = if (registering) t("account.passwordHint") else t("account.password"),
+                    password = true,
+                    onDone = ::submit,
+                )
+            }
+            VmButton(
+                if (registering) t("account.register") else t("account.signIn"),
+                ::submit,
+                Modifier.fillMaxWidth(),
+                if (busy || email.isBlank() || password.isEmpty()) ButtonTone.Faint else ButtonTone.Primary,
+                enabled = !busy && email.isNotBlank() && password.isNotEmpty(),
+            )
+            googleClientId?.let { clientId ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f).height(1.dp).background(VmColors.Border))
+                    VmText(t("account.or"), size = 12.sp, color = VmColors.TextMuted)
+                    Box(Modifier.weight(1f).height(1.dp).background(VmColors.Border))
+                }
+                Row {
+                    OptionButton(t("account.google"), enabled = !busy) { signInWithGoogle(clientId) }
                 }
             }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            VmText(t("sync.connectLabel"), size = 13.sp, weight = FontWeight.SemiBold, color = VmColors.TextMuted)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                VmTextFieldSmall(
-                    code,
-                    { code = it },
-                    Modifier.weight(1f),
-                    placeholder = t("sync.connectPlaceholder"),
-                    mono = true,
-                    capitalization = KeyboardCapitalization.None,
-                    onDone = { if (code.isNotBlank() && !connecting) connect() },
-                )
-                OptionButton(t("sync.connect"), enabled = !connecting && code.isNotBlank(), wrap = true, onClick = ::connect)
-            }
+        error?.let { FormError(t(it)) }
+    }
+}
+
+@Composable
+private fun StatusLine(text: String, tone: Color) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).background(tone, CircleShape))
+        VmText(text, size = 13.sp, weight = FontWeight.SemiBold, color = tone)
+    }
+}
+
+/** A question asked inside a card, where a dialog would hide what it is about. */
+@Composable
+private fun InlineConfirm(
+    title: String?,
+    body: String,
+    confirmLabel: String,
+    enabled: Boolean = true,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (title != null) VmText(title, size = 13.sp, weight = FontWeight.Bold)
+        VmText(body, size = 13.sp, color = VmColors.TextMuted)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OptionButton(LocalTranslator.current("form.cancel"), enabled = enabled, onClick = onCancel)
+            OptionButton(confirmLabel, color = VmColors.Danger, enabled = enabled, onClick = onConfirm)
         }
-        connectError?.let { FormError(t(it)) }
     }
 }
 

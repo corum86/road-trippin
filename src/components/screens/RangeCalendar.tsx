@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useI18n } from '../../i18n/context';
 import {
   addDays,
@@ -40,9 +41,15 @@ interface MonthCalendarProps {
   onPick: (date: string) => void;
 }
 
-/** One month, weeks starting Monday, with the picked range drawn as a band. */
+/**
+ * One month, weeks starting Monday, with the picked range drawn as a band.
+ * Its title opens a view of the year's twelve months, where the arrows step
+ * a year at a time, for jumping to a month far ahead.
+ */
 export function MonthCalendar({ month, onMonthChange, range, onPick }: MonthCalendarProps) {
   const { t, lang } = useI18n();
+  // the year whose months are listed, while they are; null shows the days
+  const [pickerYear, setPickerYear] = useState<number | null>(null);
   const start = range.start;
   const end = rangeEndOf(range);
   const today = todayIso();
@@ -53,30 +60,90 @@ export function MonthCalendar({ month, onMonthChange, range, onPick }: MonthCale
   ];
   while (cells.length % 7 !== 0) cells.push(null);
 
+  const picking = pickerYear !== null;
+  const step = (by: number) =>
+    picking ? setPickerYear(pickerYear + by) : onMonthChange(addMonths(month, by));
+
   return (
     <div className="vm-calendar">
       <div className="vm-dates-month">
-        <span className="vm-dates-month-title" aria-live="polite">
-          {formatDate(`${month}-01`, lang, { month: 'long', year: 'numeric' })}
-        </span>
+        <button
+          type="button"
+          className="vm-dates-month-title vm-dates-month-toggle"
+          aria-expanded={picking}
+          title={picking ? t('trip.backToDays') : t('trip.pickMonth')}
+          onClick={() => setPickerYear(picking ? null : Number(month.slice(0, 4)))}
+        >
+          <span aria-live="polite">
+            {picking ? pickerYear : formatDate(`${month}-01`, lang, { month: 'long', year: 'numeric' })}
+          </span>
+          <Icon name={picking ? 'expand_less' : 'expand_more'} size={20} />
+        </button>
         <button
           type="button"
           className="vm-circle-btn vm-dates-nav"
-          aria-label={t('trip.prevMonth')}
-          onClick={() => onMonthChange(addMonths(month, -1))}
+          aria-label={picking ? t('trip.prevYear') : t('trip.prevMonth')}
+          onClick={() => step(-1)}
         >
           <Icon name="chevron_left" size={22} />
         </button>
         <button
           type="button"
           className="vm-circle-btn vm-dates-nav"
-          aria-label={t('trip.nextMonth')}
-          onClick={() => onMonthChange(addMonths(month, 1))}
+          aria-label={picking ? t('trip.nextYear') : t('trip.nextMonth')}
+          onClick={() => step(1)}
         >
           <Icon name="chevron_right" size={22} />
         </button>
       </div>
 
+      {picking ? (
+        <div className="vm-dates-months">
+          {Array.from({ length: 12 }, (_, i) => {
+            const key = `${pickerYear}-${String(i + 1).padStart(2, '0')}`;
+            const classes = [
+              'vm-dates-month-cell',
+              key === month && 'vm-dates-month-cell-current',
+              key === today.slice(0, 7) && 'vm-dates-month-cell-today',
+            ]
+              .filter(Boolean)
+              .join(' ');
+            return (
+              <button
+                key={key}
+                type="button"
+                className={classes}
+                aria-pressed={key === month}
+                aria-label={formatDate(`${key}-01`, lang, { month: 'long', year: 'numeric' })}
+                onClick={() => {
+                  onMonthChange(key);
+                  setPickerYear(null);
+                }}
+              >
+                {formatDate(`${key}-01`, lang, { month: 'short' })}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <MonthDays cells={cells} start={start} end={end} today={today} onPick={onPick} />
+      )}
+    </div>
+  );
+}
+
+interface MonthDaysProps {
+  cells: Array<string | null>;
+  start: string | null;
+  end: string | null;
+  today: string;
+  onPick: (date: string) => void;
+}
+
+function MonthDays({ cells, start, end, today, onPick }: MonthDaysProps) {
+  const { lang } = useI18n();
+  return (
+    <>
       <div className="vm-dates-grid vm-dates-weekdays" aria-hidden="true">
         {Array.from({ length: 7 }, (_, i) => (
           <span key={i}>{formatDate(addDays(A_MONDAY, i), lang, { weekday: 'narrow' })}</span>
@@ -112,6 +179,6 @@ export function MonthCalendar({ month, onMonthChange, range, onPick }: MonthCale
           );
         })}
       </div>
-    </div>
+    </>
   );
 }

@@ -1,7 +1,6 @@
 account_balance
 add
 add_a_photo
-add_location_alt
 arrow_back
 arrow_forward
 auto_awesome
@@ -23,7 +22,6 @@ directions_boat
 directions_car
 download
 drag_indicator
-edit
 edit_calendar
 error
 event
@@ -33,6 +31,7 @@ favorite
 forest
 groups
 hiking
+home
 inventory_2
 landscape
 location_city

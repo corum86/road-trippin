@@ -1,6 +1,6 @@
 # Vacation Map for Android
 
-The native Android version of the Vacation Map web app in this repository: Kotlin and Jetpack Compose, no WebView. It is the web app's mobile layout screen for screen — Map, Places, Trip, Settings, destination detail, the add/edit form with pick-on-map, the trip sheets and the trip planner — and it reads and writes the same data, so a phone and a browser can share one map through a sync code.
+The native Android version of the Vacation Map web app in this repository: Kotlin and Jetpack Compose, no WebView. It is the web app's mobile layout screen for screen — Map, Places, Trip, Settings, destination detail, the add/edit form with pick-on-map, the trip sheets and the trip planner — and it reads and writes the same data, so a phone and a browser signed in to the same account share one map.
 
 ## Build and run
 
@@ -23,9 +23,21 @@ Requires Android 10 (API 29) or newer.
 | What | Where | Default |
 |---|---|---|
 | Gemini API key (trip planner suggestions, research, Translate) | `gemini.apiKey=` in `android/local.properties`, or the `GEMINI_API_KEY` environment variable, or `VITE_GEMINI_API_KEY` in the repo's `.env` | none: the AI features say they are unavailable |
-| Cloud sync backend (`/api/data`, see the root README) | `-Pvacationmap.apiBaseUrl=https://…` on the Gradle command line, or in `gradle.properties` | `https://road-trippin-six.vercel.app` |
+| Accounts and cloud sync backend (`/api/auth` and `/api/data`, see the root README) | `-Pvacationmap.apiBaseUrl=https://…` on the Gradle command line, or in `gradle.properties` | `https://road-trippin-six.vercel.app` |
 
-Both are baked into the app at build time. As in the web build, the Gemini key can be read out of the built app, so don't ship a key you wouldn't put on a web page. If the backend has no database (or no `/api/data` at all), the app notices and keeps its data on the device only.
+Both are baked into the app at build time. As in the web build, the Gemini key can be read out of the built app, so don't ship a key you wouldn't put on a web page. If the backend has no database (or no `/api/auth` at all), the app notices, hides the Account section and keeps its data on the device only.
+
+### Google sign-in
+
+*Continue with Google* appears when the backend has a `GOOGLE_CLIENT_ID` (root README); the app asks the backend for it, so nothing about it is baked into the build. Google also has to know the app: in the same Google Cloud project, create a second OAuth client ID of type *Android* with the package name `io.github.corum86.vacationmap` and the SHA-1 of the key the APK is signed with:
+
+```bash
+keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android | grep SHA1
+```
+
+A debug build is signed with the machine's own debug key, so a build from another machine (or from this devcontainer after a rebuild, which makes a new key) needs its SHA-1 registered too. Without that the account picker opens and then fails, and the app says Google sign-in did not work. Email and password work regardless. The device needs Google Play services.
+
+The session token is kept in the app's private preferences.
 
 ## How it stays in step with the web app
 
@@ -52,11 +64,12 @@ cd android
 - `SourceChecksTest` — every string key and icon name the UI uses exists.
 - `AppScreenshotTest`, `MapScreenshotTest` — render the real screens with Robolectric and write PNGs to `app/build/outputs/roborazzi/` to look at. They are pictures to review, not comparisons against golden images.
 - `FlowTest` — the trip planner from dates to a saved trip, the AI research of every place from Places, pick-on-map town names and the image export, against canned Gemini/OSRM/Wikimedia/Photon answers.
-- `GroundedResearchTest`, `ResearchParsingTest` — research asks the search-grounded model first and falls back to the plain one; reading the model's answer in the shapes it comes in.
+- `ResearchModelTest`, `ResearchParsingTest` — research asks the larger model first, without Google Search, and falls back to the small one; reading the model's answer in the shapes it comes in; research tailored to the traveller's interests (the prompt itself is compared with the web app's in `ParityTest`).
 - `PlaceSearchTest` — searching a place by name in the form and taking its name and coordinates.
-- `CloudSyncTest` — when this device's data goes up, when another device's comes down, and what happens offline.
+- `CloudSyncTest` — whose map the device shows through signing up, in and out (and when it asks first), when this device's data goes up, when another device's comes down, and what happens offline or when the session ends.
+- `AccountUiTest` — the account card in Settings against a canned `/api/auth` and `/api/data`: signing up, an edit reaching the account, signing out, and *Continue with Google* with a stand-in for the device's account picker.
 
-The tests use no network unless asked to (`-PrealTiles` also lets place photos load). They run on the JVM. Nothing here has run on a device or emulator yet: gestures (map pan/zoom/fling, long-press drag in Trip), the photo picker, saving to Pictures and the file pickers are written against the platform APIs but untested on hardware.
+The tests use no network unless asked to (`-PrealTiles` also lets place photos load). They run on the JVM. Nothing here has run on a device or emulator yet: Google's account picker, gestures (map pan/zoom/fling, long-press drag in Trip), the photo picker, saving to Pictures and the file pickers are written against the platform APIs but untested on hardware.
 
 ## Layout
 
@@ -64,8 +77,8 @@ The tests use no network unless asked to (`-PrealTiles` also lets place photos l
 app/src/main/java/io/github/corum86/vacationmap/
   model/      the data model, field for field the web app's (same JSON)
   logic/      pure logic ported from src/services: dates, plan, planner, ranking, migration
-  data/       the store (edits), cloud sync, storage, device files
-  net/        OSRM, Photon, Wikimedia, Gemini and /api/data clients
+  data/       the store (edits), the account and cloud sync, storage, device files
+  net/        OSRM, Photon, Wikimedia, Gemini and /api/auth + /api/data clients
   map/        the map: tiles, camera, gestures, and everything drawn on top
   i18n/       generated string tables and the translator
   ui/         theme, components, screens, the trip planner, the shell

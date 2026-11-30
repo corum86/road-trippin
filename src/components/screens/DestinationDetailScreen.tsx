@@ -9,10 +9,10 @@ import { estimateSuffix, formatDistance, formatDuration } from '../../services/r
 import { fileToResizedDataUrl } from '../../services/imageResize';
 import { translateDestinationContent } from '../../services/geminiService';
 import { PhotoGallery } from '../panels/PhotoGallery';
-import { LinksList } from '../panels/LinksList';
 import { Icon } from '../ui/Icon';
 import { SectionLabel } from '../ui/SectionLabel';
 import { allPhotos, useEnsureRoute } from './destinationHelpers';
+import { PlaceContentSections } from './PlaceContentSections';
 
 interface DestinationDetailScreenProps {
   destination: Destination;
@@ -55,6 +55,7 @@ export function DestinationDetailScreen({
   const addVisitPhoto = useMapDataStore((s) => s.addVisitPhoto);
   const removeVisitPhoto = useMapDataStore((s) => s.removeVisitPhoto);
   const updateDestination = useMapDataStore((s) => s.updateDestination);
+  const updateAttractionVisit = useMapDataStore((s) => s.updateAttractionVisit);
   const routeLoading = useEnsureRoute(destination, home);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isTranslating, setIsTranslating] = useState(false);
@@ -275,39 +276,16 @@ export function DestinationDetailScreen({
           </div>
         )}
 
-        <section className="vm-detail-section">
-          <SectionLabel>{t('detail.attractions')}</SectionLabel>
-          {destination.attractions.map((a, i) => (
-            <div key={i} className="vm-attraction">
-              <Icon name="location_on" size={18} className="vm-text-coral" />
-              <span>{a}</span>
-            </div>
-          ))}
-          {destination.attractions.length === 0 && (
-            <div className="vm-meta vm-detail-empty">{t('detail.noAttractions')}</div>
-          )}
-        </section>
-
-        {destination.notes && (
-          <section className="vm-detail-section">
-            <SectionLabel>{t('detail.notes')}</SectionLabel>
-            <p className="vm-detail-notes">{destination.notes}</p>
-          </section>
-        )}
-
-        {destination.photos.length > 0 && (
-          <section className="vm-detail-section">
-            <SectionLabel>{t('detail.photos')}</SectionLabel>
-            <PhotoGallery photos={destination.photos} gridClassName="vm-detail-photos" showCaptions />
-          </section>
-        )}
-
-        {destination.links.length > 0 && (
-          <section className="vm-detail-section vm-detail-links">
-            <SectionLabel>{t('detail.links')}</SectionLabel>
-            <LinksList links={destination.links} icon={<Icon name="open_in_new" size={18} />} />
-          </section>
-        )}
+        <PlaceContentSections
+          attractions={destination.attractions}
+          notes={destination.notes}
+          photos={destination.photos}
+          links={destination.links}
+          attractionsLabel={t('detail.attractions')}
+          emptyText={t('detail.noAttractions')}
+          visits={destination.attractionVisits}
+          onVisit={(attraction, patch) => updateAttractionVisit(destination.id, attraction, patch)}
+        />
 
         {!isDesktop && actions}
       </div>

@@ -106,6 +106,17 @@ export function keptFindings(research: ResearchState | undefined, picks: boolean
   return research.result.findings.filter((_, i) => picks?.[i]);
 }
 
+/** The research of the home base sits under this id, next to the picked places'. */
+export const BASE_RESEARCH_ID = 'base';
+
+/** What the review kept for the home base, as content to add to it. */
+export function keptBaseContent(
+  research: ResearchState | undefined,
+  picks: boolean[] | undefined,
+): Pick<PlannedPlace, 'photos' | 'attractions' | 'links'> {
+  return withFindings({ photos: [], attractions: [], links: [] }, keptFindings(research, picks));
+}
+
 /** The research service works on destinations; present a suggestion as one. */
 export function suggestionAsDestination(s: PlaceSuggestion): Destination {
   return {

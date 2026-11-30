@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -77,16 +78,21 @@ import androidx.compose.ui.unit.sp
 import io.github.corum86.vacationmap.data.LocalServices
 import io.github.corum86.vacationmap.data.newId
 import io.github.corum86.vacationmap.data.readPhotoAsDataUrl
+import io.github.corum86.vacationmap.i18n.Lang
 import io.github.corum86.vacationmap.i18n.LocalTranslator
+import io.github.corum86.vacationmap.logic.BASE_STOP_ID
 import io.github.corum86.vacationmap.logic.daysByDestination
 import io.github.corum86.vacationmap.logic.estimateSuffix
 import io.github.corum86.vacationmap.logic.formatDayLabel
 import io.github.corum86.vacationmap.logic.formatDistance
 import io.github.corum86.vacationmap.logic.formatDuration
 import io.github.corum86.vacationmap.logic.formatShortDate
+import io.github.corum86.vacationmap.logic.todayIso
 import io.github.corum86.vacationmap.logic.tripDayCount
 import io.github.corum86.vacationmap.logic.tripDayDate
+import io.github.corum86.vacationmap.model.AttractionVisit
 import io.github.corum86.vacationmap.model.Destination
+import io.github.corum86.vacationmap.model.LinkItem
 import io.github.corum86.vacationmap.model.MainLocation
 import io.github.corum86.vacationmap.model.Photo
 import io.github.corum86.vacationmap.model.Trip
@@ -341,83 +347,18 @@ fun DestinationDetailScreen(
                     }
                 }
 
-                Section(t("detail.attractions")) {
-                    for (attraction in destination.attractions) {
-                        Row(
-                            Modifier.padding(vertical = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon("location_on", size = 18.dp, tint = VmColors.Accent)
-                            VmText(attraction, size = 14.sp)
-                        }
-                    }
-                    if (destination.attractions.isEmpty()) {
-                        VmText(t("detail.noAttractions"), size = 13.sp, color = VmColors.TextMuted)
-                    }
-                }
-
-                if (!destination.notes.isNullOrEmpty()) {
-                    Section(t("detail.notes")) { VmText(destination.notes, size = 14.sp, lineHeight = 1.5.em) }
-                }
-
-                if (destination.photos.isNotEmpty()) {
-                    Section(t("detail.photos")) {
-                        PhotoGrid(columns = 3, gap = 8.dp, count = destination.photos.size) { index ->
-                            val photo = destination.photos[index]
-                            val shape = RoundedCornerShape(10.dp)
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .clip(shape)
-                                    .border(1.dp, VmColors.Border, shape)
-                                    .clickable { lightbox = destination.photos to index },
-                            ) {
-                                PhotoImage(photo.url, photo.caption ?: t("gallery.enlarge"), Modifier.fillMaxSize())
-                                if (!photo.caption.isNullOrEmpty()) {
-                                    VmText(
-                                        photo.caption,
-                                        Modifier
-                                            .align(Alignment.BottomStart)
-                                            .fillMaxWidth()
-                                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f))))
-                                            .padding(start = 6.dp, end = 6.dp, top = 10.dp, bottom = 5.dp),
-                                        size = 8.sp,
-                                        weight = FontWeight.Medium,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        lineHeight = 1.3.em,
-                                        style = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (destination.links.isNotEmpty()) {
-                    val uriHandler = LocalUriHandler.current
-                    Section(t("detail.links")) {
-                        for (link in destination.links) {
-                            Row(
-                                Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(role = Role.Button) {
-                                        try {
-                                            uriHandler.openUri(link.url)
-                                        } catch (_: Exception) {
-                                            // no app can open this link
-                                        }
-                                    },
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon("open_in_new", size = 18.dp, tint = VmColors.Accent2)
-                                VmText(link.label, size = 14.sp, weight = FontWeight.SemiBold, color = VmColors.Accent2)
-                            }
-                        }
-                    }
-                }
+                PlaceContentSections(
+                    attractions = destination.attractions,
+                    notes = destination.notes,
+                    photos = destination.photos,
+                    links = destination.links,
+                    attractionsLabel = t("detail.attractions"),
+                    emptyText = t("detail.noAttractions"),
+                    onOpenPhoto = { index -> lightbox = destination.photos to index },
+                    visits = destination.attractionVisits,
+                    lang = lang,
+                    onVisit = { attraction, change -> store.updateAttractionVisit(destination.id, attraction, change) },
+                )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     VmButton(t("detail.edit"), onEdit, Modifier.weight(1f), ButtonTone.TintCoral, height = 44.dp, horizontalPadding = 10.dp)
@@ -441,6 +382,152 @@ fun DestinationDetailScreen(
     }
 }
 
+/** The things to do, notes, photos and links of a place or of the home base. */
+@Composable
+private fun PlaceContentSections(
+    attractions: List<String>,
+    notes: String?,
+    photos: List<Photo>,
+    links: List<LinkItem>,
+    attractionsLabel: String,
+    emptyText: String,
+    onOpenPhoto: (Int) -> Unit,
+    /** what the traveller ticked, rated and wrote about the things to do */
+    visits: Map<String, AttractionVisit>?,
+    lang: Lang,
+    /** each thing to do can be ticked as done, rated and reviewed */
+    onVisit: (attraction: String, change: (AttractionVisit) -> AttractionVisit) -> Unit,
+) {
+    val t = LocalTranslator.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            SectionLabel(attractionsLabel)
+            if (attractions.isNotEmpty()) {
+                val done = attractions.count { visits?.get(it)?.visitedOn != null }
+                VmText(t("day.doneOf", "k" to done, "n" to attractions.size), size = 13.sp, color = VmColors.TextMuted)
+            }
+        }
+        Column {
+            val today = todayIso()
+            attractions.forEachIndexed { index, attraction ->
+                if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(VmColors.Border))
+                AttractionRow(attraction, visits?.get(attraction), today, lang) { change -> onVisit(attraction, change) }
+            }
+        }
+        if (attractions.isEmpty()) {
+            VmText(emptyText, size = 13.sp, color = VmColors.TextMuted)
+        }
+    }
+
+    if (!notes.isNullOrEmpty()) {
+        Section(t("detail.notes")) { VmText(notes, size = 14.sp, lineHeight = 1.5.em) }
+    }
+
+    if (photos.isNotEmpty()) {
+        Section(t("detail.photos")) {
+            PhotoGrid(columns = 3, gap = 8.dp, count = photos.size) { index ->
+                val photo = photos[index]
+                val shape = RoundedCornerShape(10.dp)
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clip(shape)
+                        .border(1.dp, VmColors.Border, shape)
+                        .clickable { onOpenPhoto(index) },
+                ) {
+                    PhotoImage(photo.url, photo.caption ?: t("gallery.enlarge"), Modifier.fillMaxSize())
+                    if (!photo.caption.isNullOrEmpty()) {
+                        VmText(
+                            photo.caption,
+                            Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f))))
+                                .padding(start = 6.dp, end = 6.dp, top = 10.dp, bottom = 5.dp),
+                            size = 8.sp,
+                            weight = FontWeight.Medium,
+                            color = Color.White,
+                            maxLines = 1,
+                            lineHeight = 1.3.em,
+                            style = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (links.isNotEmpty()) {
+        val uriHandler = LocalUriHandler.current
+        Section(t("detail.links")) {
+            for (link in links) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Button) {
+                            try {
+                                uriHandler.openUri(link.url)
+                            } catch (_: Exception) {
+                                // no app can open this link
+                            }
+                        },
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon("open_in_new", size = 18.dp, tint = VmColors.Accent2)
+                    VmText(link.label, size = 14.sp, weight = FontWeight.SemiBold, color = VmColors.Accent2)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The home base: its things to do, notes, photos and links, with Edit (the
+ * home-base form, which edits them too).
+ */
+@Composable
+fun BaseDetailScreen(home: MainLocation, onBack: () -> Unit, onEdit: () -> Unit) {
+    val t = LocalTranslator.current
+    val services = LocalServices.current
+    val lang by services.language.lang.collectAsState()
+    // which photo the lightbox opens at
+    var lightbox by remember { mutableStateOf<Int?>(null) }
+
+    SlideUpLayer {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Hero(photos = home.photos, placeholderIcon = "home", onBack = onBack)
+
+            Column(
+                Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 32.dp).navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(22.dp),
+            ) {
+                Column {
+                    VmText(home.name, Modifier.semantics { heading() }, size = 26.sp, weight = FontWeight.ExtraBold, lineHeight = 1.15.em)
+                    VmText(t("base.label"), Modifier.padding(top = 4.dp), size = 13.sp, color = VmColors.TextMuted)
+                }
+
+                PlaceContentSections(
+                    attractions = home.attractions,
+                    notes = home.notes,
+                    photos = home.photos,
+                    links = home.links,
+                    attractionsLabel = t("base.thingsToDo"),
+                    emptyText = t("base.empty"),
+                    onOpenPhoto = { index -> lightbox = index },
+                    visits = home.attractionVisits,
+                    lang = lang,
+                    onVisit = { attraction, change -> services.store.updateAttractionVisit(BASE_STOP_ID, attraction, change) },
+                )
+
+                VmButton(t("detail.edit"), onEdit, Modifier.fillMaxWidth(), ButtonTone.TintCoral, height = 44.dp, horizontalPadding = 10.dp)
+            }
+        }
+
+        lightbox?.let { start -> Lightbox(home.photos, start, onClose = { lightbox = null }) }
+    }
+}
+
 /** Lets a child ignore `amount` of its parent's horizontal padding on both sides. */
 internal fun Modifier.bleed(amount: Dp): Modifier = layout { measurable, constraints ->
     val extra = (amount * 2).roundToPx()
@@ -450,7 +537,14 @@ internal fun Modifier.bleed(amount: Dp): Modifier = layout { measurable, constra
 }
 
 @Composable
-private fun Hero(photos: List<Photo>, favorite: Boolean, onBack: () -> Unit, onToggleFavorite: () -> Unit) {
+private fun Hero(
+    photos: List<Photo>,
+    onBack: () -> Unit,
+    /** null leaves out the favourite button (the home base has none) */
+    favorite: Boolean? = null,
+    onToggleFavorite: () -> Unit = {},
+    placeholderIcon: String = "landscape",
+) {
     val t = LocalTranslator.current
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val period = with(LocalDensity.current) { 16.dp.toPx() } / 1.41421356f
@@ -470,17 +564,19 @@ private fun Hero(photos: List<Photo>, favorite: Boolean, onBack: () -> Unit, onT
         if (hero != null) {
             PhotoImage(hero.url, hero.caption, Modifier.fillMaxSize())
         } else {
-            Icon("landscape", size = 40.dp, tint = VmColors.TextFaint)
+            Icon(placeholderIcon, size = 40.dp, tint = VmColors.TextFaint)
         }
         HeroButton("arrow_back", t("detail.back"), VmColors.Text, false, onBack, Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 12.dp + statusBar))
-        HeroButton(
-            "favorite",
-            t("detail.favorite"),
-            if (favorite) VmColors.Danger else VmColors.TextFaint,
-            favorite,
-            onToggleFavorite,
-            Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 12.dp + statusBar),
-        )
+        if (favorite != null) {
+            HeroButton(
+                "favorite",
+                t("detail.favorite"),
+                if (favorite) VmColors.Danger else VmColors.TextFaint,
+                favorite,
+                onToggleFavorite,
+                Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 12.dp + statusBar),
+            )
+        }
         if (photos.isNotEmpty()) {
             Box(
                 Modifier
@@ -533,6 +629,78 @@ private fun StatTile(label: String, value: String?, loading: Boolean, modifier: 
                 style = LocalTextStyle.current.copy(fontStyle = FontStyle.Italic),
             )
             else -> VmText("—", size = 18.sp, weight = FontWeight.Bold)
+        }
+    }
+}
+
+/**
+ * One thing to do with its tick, and once ticked its stars and review, as
+ * the web app's AttractionRow. A tick records `doneDate`; unticking keeps
+ * the rating and review, so an accidental untick loses nothing.
+ */
+@Composable
+private fun AttractionRow(
+    attraction: String,
+    visit: AttractionVisit?,
+    doneDate: String,
+    lang: Lang,
+    onChange: ((AttractionVisit) -> AttractionVisit) -> Unit,
+) {
+    val t = LocalTranslator.current
+    val done = visit?.visitedOn != null
+    Column {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .toggleable(value = done, role = Role.Checkbox) { on -> onChange { it.copy(visitedOn = if (on) doneDate else null) } }
+                .padding(vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(
+                if (done) "check_box" else "check_box_outline_blank",
+                size = 24.dp,
+                filled = done,
+                tint = if (done) VmColors.Accent2 else VmColors.TextFaint,
+            )
+            VmText(
+                attraction,
+                Modifier.weight(1f).padding(top = 2.dp),
+                size = 14.sp,
+                weight = if (done) FontWeight.SemiBold else FontWeight.Normal,
+                lineHeight = 1.4.em,
+            )
+        }
+        if (done) {
+            Column(Modifier.padding(start = 34.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        for (n in 1..5) {
+                            val on = visit?.rating != null && n <= visit.rating
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    // the same star again clears the rating
+                                    .clickable(role = Role.RadioButton) { onChange { it.copy(rating = if (it.rating == n) null else n) } }
+                                    .semantics { contentDescription = t("visit.rating", "n" to n) },
+                            ) {
+                                Icon("star", size = 26.dp, filled = on, tint = if (on) VmColors.Star else VmColors.StarEmpty)
+                            }
+                        }
+                    }
+                    val visitedOn = visit?.visitedOn
+                    if (visitedOn != null && visitedOn != doneDate) {
+                        VmText(formatDayLabel(visitedOn, lang), size = 13.sp, color = VmColors.TextMuted)
+                    }
+                }
+                VisitNote(
+                    key = "$attraction|${visit?.note ?: ""}",
+                    initial = visit?.note ?: "",
+                    placeholder = t("day.reviewPlaceholder"),
+                    onCommit = { note -> onChange { it.copy(note = note.ifEmpty { null }) } },
+                )
+            }
         }
     }
 }

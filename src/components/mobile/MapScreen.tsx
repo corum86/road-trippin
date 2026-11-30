@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo, useState, type CSSProperties } from 'react';
 import { useMapDataStore } from '../../store/mapDataStore';
 import type { VacationMapData } from '../../types/models';
 import { useI18n } from '../../i18n/context';
@@ -9,6 +9,7 @@ import type { RouteDisplayMode } from '../../types/display';
 import { Icon } from '../ui/Icon';
 import { PhotoThumb } from '../ui/PhotoThumb';
 import { allPhotos, routeText, statusLabel } from '../screens/destinationHelpers';
+import { PlanTripCard } from '../screens/PlanTripCard';
 import { mapPoints } from '../../services/geo';
 
 interface MapScreenProps {
@@ -17,6 +18,7 @@ interface MapScreenProps {
   onDisplayModeChange: (mode: RouteDisplayMode) => void;
   onOpenDetail: (id: string) => void;
   onAdd: () => void;
+  onOpenPlanner: () => void;
 }
 
 const DISPLAY_MODES: Array<{ id: RouteDisplayMode; icon: string; titleKey: TranslationKey }> = [
@@ -28,13 +30,33 @@ const DISPLAY_MODES: Array<{ id: RouteDisplayMode; icon: string; titleKey: Trans
 // keep pins clear of the floating top bar and the bottom carousel / card
 const FIT_PADDING: MapPadding = { top: 100, right: 40, bottom: 150, left: 40 };
 const SELECTED_PADDING: MapPadding = { ...FIT_PADDING, bottom: 200 };
+// the same clearance above the plan-a-trip card, whose height follows its text
+const PLAN_CARD_FIT_CLEARANCE = 58;
 
-export function MapScreen({ data, displayMode, onDisplayModeChange, onOpenDetail, onAdd }: MapScreenProps) {
+export function MapScreen({
+  data,
+  displayMode,
+  onDisplayModeChange,
+  onOpenDetail,
+  onAdd,
+  onOpenPlanner,
+}: MapScreenProps) {
   const { t, lang, setLang } = useI18n();
   const selectedId = useMapDataStore((s) => s.selectedDestinationId);
   const setSelected = useMapDataStore((s) => s.setSelectedDestination);
 
   const selected = data.destinations.find((d) => d.id === selectedId) ?? null;
+  // no places yet: the map invites to the trip planner, like the Trip screen
+  const noPlaces = data.destinations.length === 0;
+
+  const [planCardHeight, setPlanCardHeight] = useState(0);
+  const measurePlanCard = useCallback((card: HTMLDivElement | null) => {
+    if (!card) return;
+    const observer = new ResizeObserver(() => setPlanCardHeight(card.offsetHeight));
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, []);
+  const fitPadding = noPlaces ? { ...FIT_PADDING, bottom: planCardHeight + PLAN_CARD_FIT_CLEARANCE } : FIT_PADDING;
 
   const points = useMemo(
     () => mapPoints(data.mainLocation, data.destinations),
@@ -47,7 +69,12 @@ export function MapScreen({ data, displayMode, onDisplayModeChange, onOpenDetail
   const nextMode = DISPLAY_MODES[(modeIndex + 1) % DISPLAY_MODES.length];
 
   return (
-    <div className={`vm-screen vm-mobile-map-screen${selected ? ' vm-mobile-map-screen-selected' : ''}`}>
+    <div
+      className={`vm-screen vm-mobile-map-screen${
+        selected ? ' vm-mobile-map-screen-selected' : noPlaces ? ' vm-mobile-map-screen-plan' : ''
+      }`}
+      style={{ '--vm-plan-card-height': `${planCardHeight}px` } as CSSProperties}
+    >
       <MapView
         data={data}
         selectedDestinationId={selectedId}
@@ -59,7 +86,8 @@ export function MapScreen({ data, displayMode, onDisplayModeChange, onOpenDetail
         showLabels
         zoomControl={false}
       >
-        <FitToPoints points={points} padding={FIT_PADDING} fitKey={pointsKey} />
+        {/* the home base is fitted above the card, so wait for its height */}
+        {(!noPlaces || planCardHeight > 0) && <FitToPoints points={points} padding={fitPadding} fitKey={pointsKey} />}
         <KeepInView point={selected?.location ?? null} padding={SELECTED_PADDING} />
       </MapView>
 
@@ -106,6 +134,14 @@ export function MapScreen({ data, displayMode, onDisplayModeChange, onOpenDetail
             {t('detail.details')}
           </button>
         </div>
+      ) : noPlaces ? (
+        <PlanTripCard
+          ref={measurePlanCard}
+          className="vm-mobile-plan-card"
+          home={data.mainLocation}
+          onOpenPlanner={onOpenPlanner}
+          onAdd={onAdd}
+        />
       ) : (
         <div className="vm-mobile-carousel">
           {data.destinations.map((dest) => (

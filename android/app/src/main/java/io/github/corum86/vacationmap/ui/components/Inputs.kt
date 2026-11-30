@@ -32,6 +32,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -57,6 +59,8 @@ fun VmTextField(
     lines: Int = 1,
     keyboardType: KeyboardType = KeyboardType.Text,
     capitalization: KeyboardCapitalization = KeyboardCapitalization.Sentences,
+    /** show dots instead of what is typed */
+    password: Boolean = false,
     /** the keyboard's action key on a single-line field */
     onDone: (() -> Unit)? = null,
     /** drawn inside a single-line field, before the text: an icon saying what the field does */
@@ -95,9 +99,11 @@ fun VmTextField(
         singleLine = !multiline,
         minLines = lines,
         cursorBrush = SolidColor(VmColors.Accent2),
+        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(
-            keyboardType = keyboardType,
-            capitalization = capitalization,
+            keyboardType = if (password) KeyboardType.Password else keyboardType,
+            capitalization = if (password) KeyboardCapitalization.None else capitalization,
+            autoCorrectEnabled = if (password) false else null,
             imeAction = if (multiline) ImeAction.Default else if (onDone != null) ImeAction.Done else ImeAction.Next,
         ),
         keyboardActions = KeyboardActions(onDone = onDone?.let { done -> { done() } }),
@@ -133,6 +139,7 @@ fun VmTextFieldSmall(
     mono: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Text,
     capitalization: KeyboardCapitalization = KeyboardCapitalization.Sentences,
+    password: Boolean = false,
     onDone: (() -> Unit)? = null,
 ) = VmTextField(
     value,
@@ -146,5 +153,6 @@ fun VmTextFieldSmall(
     mono = mono,
     keyboardType = keyboardType,
     capitalization = capitalization,
+    password = password,
     onDone = onDone,
 )

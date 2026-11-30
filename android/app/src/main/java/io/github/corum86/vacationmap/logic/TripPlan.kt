@@ -39,6 +39,13 @@ fun tripDayDate(trip: Trip, dayIndex: Int): String =
     if (trip.startDate.isNullOrEmpty()) "" else addDays(trip.startDate, dayIndex)
 
 /** The plan for exactly the days in the date range (padded with empty days). */
+/**
+ * The id a day's plan uses for the home base: a day spent there (the web app
+ * plans these). No destination has it; this app keeps such stops but doesn't
+ * show them.
+ */
+const val BASE_STOP_ID = "base"
+
 fun visiblePlan(trip: Trip): Plan = List(tripDayCount(trip)) { i -> trip.plan.getOrNull(i) ?: emptyList() }
 
 /** destination id → the (visible) days it is on, in order; more than one is a revisit */
@@ -251,7 +258,8 @@ fun replanTrip(
     val from = min(max(fromDay, 0), visible.size - 1)
     val pool = replanPool(trip, destinations, from, includeUnscheduled)
     val keep = visible.mapIndexed { day, ids ->
-        if (day < from) ids else ids.filter { byId[it]?.status == TripStatus.Visited }
+        // a day at the base stays where it was put
+        if (day < from) ids else ids.filter { it == BASE_STOP_ID || byId[it]?.status == TripStatus.Visited }
     }
     val next = planDays(pool.map { toPlanItem(it, home) }, visible.size, home.location, keep, from)
     return PlanResult(next + trip.plan.drop(visible.size), pool.size)

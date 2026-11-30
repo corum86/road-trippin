@@ -34,6 +34,12 @@ export function tripDayDate(trip: Pick<Trip, 'startDate'>, dayIndex: number): st
   return trip.startDate ? addDays(trip.startDate, dayIndex) : '';
 }
 
+/**
+ * The id a day's plan uses for the home base: a day spent there, which can
+ * be planned like a place. No destination has it (theirs are UUIDs).
+ */
+export const BASE_STOP_ID = 'base';
+
 /** The plan for exactly the days in the date range (padded with empty days). */
 export function visiblePlan(trip: Trip): string[][] {
   return Array.from({ length: tripDayCount(trip) }, (_, i) => trip.plan[i] ?? []);
@@ -266,8 +272,9 @@ export function replanTrip(
   if (visible.length === 0) return { plan: trip.plan, count: 0 };
   const from = Math.min(Math.max(fromDay, 0), visible.length - 1);
   const pool = replanPool(trip, destinations, from, includeUnscheduled);
+  // a day at the base stays where it was put
   const keep = visible.map((ids, day) =>
-    day < from ? ids : ids.filter((id) => byId.get(id)?.status === 'visited'),
+    day < from ? ids : ids.filter((id) => id === BASE_STOP_ID || byId.get(id)?.status === 'visited'),
   );
   const next = planDays(pool.map((d) => toPlanItem(d, home)), visible.length, home.location, keep, from);
   return { plan: [...next, ...trip.plan.slice(visible.length)], count: pool.length };
@@ -352,7 +359,8 @@ export function sanitizeSuggestions(value: unknown): PlaceSuggestion[] {
 
 /**
  * Make a stored trip safe to use: valid ordered dates within the length
- * limit, and a plan that only references existing destinations, at most
+ * limit, and a plan that only references existing destinations (or the
+ * home base, BASE_STOP_ID), at most
  * once per day. Dates stored as null stay null (the traveller cleared them);
  * missing or broken ones, as in data that has no trip yet, become a week
  * starting today.
@@ -362,7 +370,7 @@ export function sanitizeTrip(trip: Partial<Trip> | undefined, destinationIds: Se
   const startDate = isIsoDate(trip?.startDate) ? trip.startDate : todayIso();
   const rawEnd = isIsoDate(trip?.endDate) ? trip.endDate : addDays(startDate, DEFAULT_TRIP_DAYS - 1);
   const plan = (Array.isArray(trip?.plan) ? trip.plan : []).map((ids) => [
-    ...new Set((Array.isArray(ids) ? ids : []).filter((id) => destinationIds.has(id))),
+    ...new Set((Array.isArray(ids) ? ids : []).filter((id) => id === BASE_STOP_ID || destinationIds.has(id))),
   ]);
   const preferences = sanitizePreferences(trip?.preferences);
   const suggestions = sanitizeSuggestions(trip?.suggestions);

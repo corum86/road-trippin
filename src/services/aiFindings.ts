@@ -1,6 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
-import type { Destination } from '../types/models';
-import type { AiFinding } from '../types/ai';
+import type { Destination, MainLocation, VacationMapData } from '../types/models';
+import type { AiFinding, ResearchPlace } from '../types/ai';
 
 // letters of scripts neither app language is written in: Cyrillic, Hebrew,
 // Arabic, Indic, CJK (with its punctuation and full-width forms), Hangul
@@ -70,6 +70,21 @@ export function withFindings(current: FindingContent, findings: AiFinding[]): Fi
     }
   }
   return next;
+}
+
+/** The base's things to do, photos and links, empty where it has none. */
+export function baseContent(home: MainLocation): FindingContent {
+  return { attractions: home.attractions ?? [], photos: home.photos ?? [], links: home.links ?? [] };
+}
+
+/** What research looks up: the home base first (when there is one), then every saved place. */
+export function researchPlaces(data: Pick<VacationMapData, 'mainLocation' | 'destinations'>): ResearchPlace[] {
+  const base: ResearchPlace[] = data.mainLocation
+    ? [{ id: 'base', name: data.mainLocation.name, location: data.mainLocation.location, base: true }]
+    : [];
+  const home = data.mainLocation;
+  const homeBase = home ? { homeBase: { name: home.name, location: home.location } } : {};
+  return [...base, ...data.destinations.map(({ id, name, location }) => ({ id, name, location, ...homeBase }))];
 }
 
 /** "en.wikipedia.org" from a link URL: what a card shows for its link. */

@@ -3,12 +3,14 @@ package io.github.corum86.vacationmap
 import io.github.corum86.vacationmap.i18n.Lang
 import io.github.corum86.vacationmap.i18n.Translator
 import io.github.corum86.vacationmap.logic.DateRangeSelection
+import io.github.corum86.vacationmap.logic.Interest
 import io.github.corum86.vacationmap.logic.MatchReason
 import io.github.corum86.vacationmap.logic.Plan
 import io.github.corum86.vacationmap.logic.PlanItem
 import io.github.corum86.vacationmap.logic.PlanResult
 import io.github.corum86.vacationmap.logic.Point
 import io.github.corum86.vacationmap.logic.RankingPreferences
+import io.github.corum86.vacationmap.logic.ResearchFocus
 import io.github.corum86.vacationmap.logic.StopRef
 import io.github.corum86.vacationmap.logic.addDays
 import io.github.corum86.vacationmap.logic.addMonths
@@ -40,6 +42,8 @@ import io.github.corum86.vacationmap.logic.rankSuggestions
 import io.github.corum86.vacationmap.logic.recommendedPlaceCount
 import io.github.corum86.vacationmap.logic.removeFromPlan
 import io.github.corum86.vacationmap.logic.replanTrip
+import io.github.corum86.vacationmap.logic.researchFocus
+import io.github.corum86.vacationmap.logic.sanitizeFits
 import io.github.corum86.vacationmap.logic.scheduleUnscheduled
 import io.github.corum86.vacationmap.logic.shortPlaceName
 import io.github.corum86.vacationmap.logic.swapPlanStop
@@ -57,8 +61,10 @@ import io.github.corum86.vacationmap.model.PlaceSuggestion
 import io.github.corum86.vacationmap.model.TravelGroup
 import io.github.corum86.vacationmap.model.TravelStyle
 import io.github.corum86.vacationmap.model.Trip
+import io.github.corum86.vacationmap.model.TripPreferences
 import io.github.corum86.vacationmap.model.VacationMapData
 import io.github.corum86.vacationmap.net.placeMatchesFromPhoton
+import io.github.corum86.vacationmap.net.researchPrompt
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -70,6 +76,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -85,7 +92,8 @@ import kotlin.math.max
  * Replays the cases recorded from the web app's TypeScript logic
  * (android/scripts/gen-parity-fixtures.mjs) through the Kotlin port. Both
  * apps edit the same synced data, so they must agree exactly on dates, plan
- * edits, the day planner, suggestion ranking and migration.
+ * edits, the day planner, suggestion ranking and migration. They must also
+ * ask research the same question, so the prompt is compared word for word.
  */
 class ParityTest {
     private class Case(val fn: String, val args: List<JsonElement>, val out: JsonElement)
@@ -335,6 +343,40 @@ class ParityTest {
     }
 
     @Test fun recommendedPlaceCount() = check("recommendedPlaceCount") { a -> json(recommendedPlaceCount(a[0].i())) }
+
+    // --- interests and the research prompt ---------------------------------------------
+
+    private fun JsonElement.interests(): List<Interest> = jsonArray.map { id -> Interest.entries.first { it.id == id.s() } }
+    private fun JsonElement.focus(): ResearchFocus = jsonObject.let {
+        ResearchFocus(it.getValue("interests").interests(), it.getValue("budget").iOrNull(), it.getValue("month").iOrNull())
+    }
+
+    @Test fun researchFocus() = check("researchFocus") { a ->
+        val prefs = (a[0] as? JsonObject)?.let { p ->
+            TripPreferences(
+                ferry = true,
+                group = AppJson.decodeFromJsonElement(p.getValue("group")),
+                styles = AppJson.decodeFromJsonElement(p.getValue("styles")),
+                budget = p.getValue("budget").iOrNull(),
+                mustHaves = AppJson.decodeFromJsonElement(p.getValue("mustHaves")),
+            )
+        }
+        val focus = researchFocus(prefs, a[1].sOrNull())
+        buildJsonObject {
+            put("interests", strings(focus.interests.map { it.id }))
+            put("budget", focus.budget?.let(::JsonPrimitive) ?: JsonNull)
+            put("month", focus.month?.let(::JsonPrimitive) ?: JsonNull)
+        }
+    }
+
+    @Test fun researchPrompt() = check("researchPrompt") { a ->
+        val place = a[0].jsonObject
+        val dest = Destination(id = "d", name = place.getValue("name").s(), location = place.getValue("location").latLng())
+        val base = place["base"]?.jsonPrimitive?.booleanOrNull == true
+        json(researchPrompt(dest, a[1].s(), a[2].focus(), base))
+    }
+
+    @Test fun sanitizeFits() = check("sanitizeFits") { a -> strings(sanitizeFits(a[0], a[1].interests()).map { it.id }) }
 
     // --- migration ------------------------------------------------------------------------
 

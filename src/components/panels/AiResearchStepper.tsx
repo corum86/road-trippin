@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useMapDataStore } from '../../store/mapDataStore';
-import { domainOf, withFindings } from '../../services/aiFindings';
+import { baseContent, domainOf, withFindings } from '../../services/aiFindings';
+import { findingIcon } from '../../services/interests';
 import type { AiFinding, DestinationAiResult } from '../../types/ai';
 import { useI18n } from '../../i18n/context';
 import { Icon } from '../ui/Icon';
+import { InterestTags } from '../ui/InterestTags';
+import { PhotoCredit } from '../ui/PhotoCredit';
 
 interface AiResearchStepperProps {
   results: DestinationAiResult[];
@@ -13,6 +16,7 @@ interface AiResearchStepperProps {
 export function AiResearchStepper({ results, onClose }: AiResearchStepperProps) {
   const { t } = useI18n();
   const updateDestination = useMapDataStore((s) => s.updateDestination);
+  const setMainLocation = useMapDataStore((s) => s.setMainLocation);
   const [localResults, setLocalResults] = useState(results);
   const [stepIndex, setStepIndex] = useState(0);
 
@@ -28,11 +32,18 @@ export function AiResearchStepper({ results, onClose }: AiResearchStepperProps) 
   const count = localResults.length;
   if (!step || count === 0) return null;
 
-  /** save the card to its destination: the text, the photo and the link together */
+  /** save the card to its destination (or the home base): the text, the photo and the link together */
   function addFinding(finding: AiFinding) {
-    const dest = useMapDataStore.getState().data?.destinations.find((d) => d.id === step.destinationId);
-    if (!dest) return;
-    updateDestination(dest.id, withFindings(dest, [finding]));
+    const current = useMapDataStore.getState().data;
+    if (step.base) {
+      const home = current?.mainLocation;
+      if (!home) return;
+      setMainLocation({ ...home, ...withFindings(baseContent(home), [finding]) });
+    } else {
+      const dest = current?.destinations.find((d) => d.id === step.destinationId);
+      if (!dest) return;
+      updateDestination(dest.id, withFindings(dest, [finding]));
+    }
     setLocalResults((prev) =>
       prev.map((r, i) =>
         i === stepIndex
@@ -51,6 +62,12 @@ export function AiResearchStepper({ results, onClose }: AiResearchStepperProps) 
               {t('stepper.counter', { current: stepIndex + 1, total: count })}
             </span>
             <h2>{step.destinationName}</h2>
+            {step.base && (
+              <span className="vm-grounded-chip vm-base-chip">
+                <Icon name="home" size={16} />
+                {t('base.label')}
+              </span>
+            )}
             {step.grounded && (
               <span className="vm-grounded-chip">
                 <Icon name="travel_explore" size={16} />
@@ -72,9 +89,22 @@ export function AiResearchStepper({ results, onClose }: AiResearchStepperProps) 
             <div className="vm-stepper-cards">
               {step.findings.map((finding) => (
                 <div className="vm-stepper-card" key={finding.id}>
-                  {finding.photo && <img src={finding.photo.imageUrl} alt={finding.photo.sourceTitle} loading="lazy" />}
+                  <div className="vm-stepper-card-photo">
+                    {/* the icon stays under the photo, and shows when it does not load */}
+                    <Icon name={findingIcon(finding.fits)} size={32} />
+                    {finding.photo && (
+                      <img
+                        src={finding.photo.imageUrl}
+                        alt={finding.photo.sourceTitle}
+                        loading="lazy"
+                        onError={(e) => (e.currentTarget.style.display = 'none')}
+                      />
+                    )}
+                    {finding.photo?.credit && <PhotoCredit credit={finding.photo.credit} />}
+                  </div>
                   <div className="vm-stepper-card-body">
                     {finding.name && <h3>{finding.name}</h3>}
+                    <InterestTags fits={finding.fits} />
                     {finding.text && <p>{finding.text}</p>}
                     {finding.link && (
                       <a href={finding.link.url} target="_blank" rel="noopener noreferrer" title={finding.link.label}>
@@ -87,7 +117,9 @@ export function AiResearchStepper({ results, onClose }: AiResearchStepperProps) 
                     className="vm-ai-add-btn"
                     disabled={finding.added}
                     onClick={() => addFinding(finding)}
-                    aria-label={t('stepper.addFinding', { name: finding.name || finding.text })}
+                    aria-label={t(step.base ? 'stepper.addToBase' : 'stepper.addFinding', {
+                      name: finding.name || finding.text,
+                    })}
                   >
                     {finding.added ? t('stepper.added') : t('stepper.add')}
                   </button>
