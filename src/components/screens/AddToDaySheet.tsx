@@ -2,7 +2,7 @@ import { useMapDataStore } from '../../store/mapDataStore';
 import type { VacationMapData } from '../../types/models';
 import { useI18n } from '../../i18n/context';
 import { formatDayLabel } from '../../services/dates';
-import { daysByDestination, tripDayDate } from '../../services/tripPlan';
+import { BASE_STOP_ID, daysByDestination, tripDayDate } from '../../services/tripPlan';
 import { Icon } from '../ui/Icon';
 import { Sheet } from '../ui/Sheet';
 import { routeText } from './destinationHelpers';
@@ -44,6 +44,32 @@ export function AddToDaySheet({ variant, data, dayIndex, onClose }: AddToDayShee
       </div>
 
       <div className="vm-add-to-day-list">
+        {/* a day (or part of one) spent at the base, with its own things to do */}
+        {data.mainLocation &&
+          (() => {
+            const onThisDay = (daysOf.get(BASE_STOP_ID) ?? []).includes(dayIndex);
+            return (
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={onThisDay}
+                className="vm-add-to-day-row"
+                onClick={() => toggleTripDay(BASE_STOP_ID, dayIndex)}
+              >
+                <Icon
+                  name={onThisDay ? 'check_box' : 'check_box_outline_blank'}
+                  size={24}
+                  filled={onThisDay}
+                  className={onThisDay ? 'vm-text-teal' : 'vm-text-faint'}
+                />
+                <span className="vm-add-to-day-text">
+                  <span className="vm-add-to-day-name">{data.mainLocation.name}</span>
+                  <span className="vm-meta">{t('trip.baseRow')}</span>
+                </span>
+                <Icon name="home" size={20} className="vm-text-teal" />
+              </button>
+            );
+          })()}
         {data.destinations.map((dest) => {
           const days = daysOf.get(dest.id) ?? [];
           const onThisDay = days.includes(dayIndex);
@@ -75,7 +101,7 @@ export function AddToDaySheet({ variant, data, dayIndex, onClose }: AddToDayShee
             </button>
           );
         })}
-        {data.destinations.length === 0 && <div className="vm-empty">{t('places.empty')}</div>}
+        {data.destinations.length === 0 && !data.mainLocation && <div className="vm-empty">{t('places.empty')}</div>}
       </div>
 
       <div className="vm-add-to-day-footer">

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import type { MainLocation, PlaceSuggestion, PlannedTrip, TripPreferences, VacationMapData } from '../../types/models';
+import type { ResearchPlace } from '../../types/ai';
 import { useI18n } from '../../i18n/context';
 import { addDays, diffDays, formatDate, todayIso } from '../../services/dates';
 import { fetchAiFindingsForDestination, GeminiApiKeyMissingError } from '../../services/geminiService';
 import { fetchImagesForDestination } from '../../services/wikimediaService';
 import { countFindings } from '../../services/aiFindings';
+import { researchFocus } from '../../services/interests';
 import { planDays } from '../../services/tripPlan';
 import {
   isReachable,
@@ -27,9 +29,12 @@ import {
   StyleStep,
 } from './WizardSteps';
 import {
+  BASE_RESEARCH_ID,
   SEGMENTS,
   STEPS,
   defaultPicks,
+  driveLine,
+  keptBaseContent,
   keptFindings,
   segmentOf,
   suggestionAsDestination,
@@ -94,6 +99,8 @@ export function TripWizard({ variant, data, home, onClose, onFinish, onChangeHom
     mustHaves: saved?.mustHaves ?? [],
   }));
   const [selected, setSelected] = useState<string[]>([]);
+  // whether the base itself is researched, for the days spent there
+  const [includeBase, setIncludeBase] = useState(true);
   const [catalog, setCatalog] = useState<Catalog>({ status: 'loading' });
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const [research, setResearch] = useState<Record<string, ResearchState>>({});
@@ -109,6 +116,29 @@ export function TripWizard({ variant, data, home, onClose, onFinish, onChangeHom
     return () => {
       alive.current = false;
     };
+  }, []);
+
+  // a photo of the base for its card on the places step: its own first photo,
+  // else one from Wikimedia near it (the name after a "—" is the town's)
+  const [basePhoto, setBasePhoto] = useState<string | undefined>(home.photos?.[0]?.url);
+  useEffect(() => {
+    if (home.photos?.[0]) return;
+    void fetchImagesForDestination({
+      id: BASE_RESEARCH_ID,
+      name: home.name.replace(/^.*—\s*/, ''),
+      location: home.location,
+      attractions: [],
+      photos: [],
+      links: [],
+      status: 'planned',
+      favorite: false,
+    })
+      .then((images) => {
+        if (alive.current && images[0]) setBasePhoto(images[0].imageUrl);
+      })
+      .catch(() => undefined);
+    // the base at open time is what gets planned around
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const update = (patch: Partial<WizardAnswers>) => setAnswers((current) => ({ ...current, ...patch }));
@@ -173,18 +203,37 @@ export function TripWizard({ variant, data, home, onClose, onFinish, onChangeHom
     .map((id) => items.find((s) => s.id === id))
     .filter((s): s is PlaceSuggestion => !!s);
   const savedIds = new Set(data.destinations.map((d) => d.id));
+  // what research and review go through: the home base first, for the days
+  // spent there, then the picked places, each told of the base so that one
+  // next to it doesn't come back with the base's own sights. The base may be
+  // left out, or be all there is: a trip may stay there without day trips.
+  const homeBase = { name: home.name, location: home.location };
+  const researchTargets: ResearchPlace[] = [
+    ...(includeBase ? [{ id: BASE_RESEARCH_ID, name: home.name, location: home.location, base: true }] : []),
+    ...selectedPlaces.map((s) => ({ ...suggestionAsDestination(s), homeBase })),
+  ];
   const researchSettled =
-    selectedPlaces.length > 0 &&
-    selectedPlaces.every((s) => research[s.id]?.status === 'done' || research[s.id]?.status === 'error');
-  const researchAllDone = selectedPlaces.length > 0 && selectedPlaces.every((s) => research[s.id]?.status === 'done');
+    researchTargets.length > 0 &&
+    researchTargets.every((s) => research[s.id]?.status === 'done' || research[s.id]?.status === 'error');
+  const researchAllDone = researchTargets.length > 0 && researchTargets.every((s) => research[s.id]?.status === 'done');
 
   // ---- research queue: one Gemini call at a time, spaced out
+  // research is tailored to the answers and the month of the trip
+  const focus = researchFocus(
+    answers.group
+      ? { group: answers.group, styles: answers.styles, mustHaves: answers.mustHaves, budget: answers.budget }
+      : undefined,
+    answers.start,
+  );
+  const focusKey = JSON.stringify(focus);
+  // per place: the focus its findings were researched for
+  const researchedFor = useRef<Record<string, string>>({});
   const researchRunning = useRef(false);
   const lastResearchAt = useRef(0);
   const [researchTick, setResearchTick] = useState(0);
   useEffect(() => {
     if (researchRunning.current) return;
-    const next = selectedPlaces.find((s) => research[s.id]?.status === 'queued');
+    const next = researchTargets.find((s) => research[s.id]?.status === 'queued');
     if (!next) return;
     researchRunning.current = true;
     void (async () => {
@@ -194,11 +243,12 @@ export function TripWizard({ variant, data, home, onClose, onFinish, onChangeHom
       setResearch((current) => ({ ...current, [next.id]: { status: 'loading' } }));
       lastResearchAt.current = Date.now();
       try {
-        const result = await fetchAiFindingsForDestination(suggestionAsDestination(next), lang);
+        const result = await fetchAiFindingsForDestination(next, lang, focus);
         if (!alive.current) return;
         if (result.status === 'error') {
           setResearch((current) => ({ ...current, [next.id]: { status: 'error', error: result.error ?? '' } }));
         } else {
+          researchedFor.current[next.id] = focusKey;
           setResearch((current) => ({ ...current, [next.id]: { status: 'done', result } }));
           setPicks((current) => (current[next.id] ? current : { ...current, [next.id]: defaultPicks(result) }));
         }
@@ -214,15 +264,28 @@ export function TripWizard({ variant, data, home, onClose, onFinish, onChangeHom
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [research, researchTick, selected]);
+  }, [research, researchTick, selected, includeBase]);
 
-  /** queue the picked places that haven't been researched yet (failed ones get another go) */
+  /**
+   * Queue the picked places that haven't been researched yet (failed ones get
+   * another go), and those researched before the answers changed: their
+   * findings were chosen for other interests.
+   */
   function queueResearch() {
+    const stale = new Set(
+      researchTargets
+        .filter((place) => research[place.id]?.status === 'done' && researchedFor.current[place.id] !== focusKey)
+        .map((place) => place.id),
+    );
+    if (stale.size > 0) {
+      // the ticks belong to the old findings
+      setPicks((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !stale.has(id))));
+    }
     setResearch((current) => {
       const next = { ...current };
-      for (const place of selectedPlaces) {
+      for (const place of researchTargets) {
         const status = current[place.id]?.status;
-        if (status !== 'done' && status !== 'loading') next[place.id] = { status: 'queued' };
+        if ((status !== 'done' || stale.has(place.id)) && status !== 'loading') next[place.id] = { status: 'queued' };
       }
       return next;
     });
@@ -244,7 +307,7 @@ export function TripWizard({ variant, data, home, onClose, onFinish, onChangeHom
     [step, dayCount, selected, items, home.location],
   );
 
-  const found = countFindings(selectedPlaces.flatMap((s) => keptFindings(research[s.id], picks[s.id])));
+  const found = countFindings(researchTargets.flatMap((s) => keptFindings(research[s.id], picks[s.id])));
 
   // ---- navigation
   useEffect(() => {
@@ -297,21 +360,23 @@ export function TripWizard({ variant, data, home, onClose, onFinish, onChangeHom
       endDate,
       plan,
       places: selectedPlaces.map((s) => toPlannedPlace(s, research[s.id], picks[s.id])),
+      base: includeBase ? keptBaseContent(research[BASE_RESEARCH_ID], picks[BASE_RESEARCH_ID]) : undefined,
       preferences,
       suggestions: items,
     });
   }
 
-  const lastReviewPlace = reviewIndex >= selectedPlaces.length - 1;
+  const lastReviewPlace = reviewIndex >= researchTargets.length - 1;
   const valid: Record<WizardStep, boolean> = {
     dates: !!answers.start,
     drive: answers.drive !== undefined,
     group: !!answers.group,
     style: true,
     extras: true,
-    places: selectedPlaces.length > 0,
+    // the base alone is enough, even when suggestions failed
+    places: researchTargets.length > 0,
     research: researchSettled,
-    review: selectedPlaces.length > 0,
+    review: researchTargets.length > 0,
     plan: true,
   };
 
@@ -358,9 +423,14 @@ export function TripWizard({ variant, data, home, onClose, onFinish, onChangeHom
     group: t('wizard.continue'),
     style: t('wizard.continue'),
     extras: t('wizard.continue'),
-    places: t('wizard.find', { k: selectedPlaces.length }),
+    // the base is researched with the picks
+    places: t('wizard.find', { k: researchTargets.length }),
     research: t('wizard.review'),
-    review: lastReviewPlace ? t('wizard.save', { k: selectedPlaces.length }) : t('wizard.nextPlace'),
+    review: !lastReviewPlace
+      ? t('wizard.nextPlace')
+      : selectedPlaces.length > 0
+        ? t('wizard.save', { k: selectedPlaces.length })
+        : t('wizard.saveBase'),
     plan: t('wizard.openTrip'),
   };
   const primaryIcon = step === 'plan' ? 'check' : step === 'places' ? 'auto_awesome' : 'arrow_forward';
@@ -368,7 +438,8 @@ export function TripWizard({ variant, data, home, onClose, onFinish, onChangeHom
   const showPrevious = step === 'review' && reviewIndex > 0;
   const segment = segmentOf(step);
 
-  const reviewPlace = selectedPlaces[Math.min(reviewIndex, selectedPlaces.length - 1)];
+  const reviewPlace = researchTargets[Math.min(reviewIndex, researchTargets.length - 1)];
+  const reviewSuggestion = reviewPlace?.base ? undefined : items.find((s) => s.id === reviewPlace?.id);
   const reviewState = reviewPlace ? research[reviewPlace.id] : undefined;
   const reviewResult = reviewState?.status === 'done' ? reviewState.result : null;
 
@@ -488,6 +559,9 @@ export function TripWizard({ variant, data, home, onClose, onFinish, onChangeHom
               savedIds={savedIds}
               topIds={topIds}
               thumbnails={thumbnails}
+              basePhoto={basePhoto}
+              includeBase={includeBase}
+              onToggleBase={() => setIncludeBase((current) => !current)}
               dayCount={dayCount}
               recommended={recommended}
               onToggle={(id) =>
@@ -499,16 +573,17 @@ export function TripWizard({ variant, data, home, onClose, onFinish, onChangeHom
           )}
           {step === 'research' && (
             <ResearchStep
-              places={selectedPlaces}
+              places={researchTargets}
               research={research}
               onRetry={(id) => setResearch((current) => ({ ...current, [id]: { status: 'queued' } }))}
             />
           )}
           {step === 'review' && reviewPlace && (
             <ReviewStep
-              place={reviewPlace}
-              index={Math.min(reviewIndex, selectedPlaces.length - 1)}
-              total={selectedPlaces.length}
+              name={reviewPlace.name}
+              meta={reviewSuggestion ? driveLine(reviewSuggestion, t) : t('form.homeBase')}
+              index={Math.min(reviewIndex, researchTargets.length - 1)}
+              total={researchTargets.length}
               result={reviewResult}
               picks={picks[reviewPlace.id] ?? NO_PICKS}
               thumbnail={thumbnails[reviewPlace.id]}

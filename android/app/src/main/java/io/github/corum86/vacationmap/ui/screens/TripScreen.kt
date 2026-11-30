@@ -236,7 +236,23 @@ fun TripScreen(
     val trip = data.trip
     val home = data.mainLocation
     val byId = data.destinations.associateBy { it.id }
-    val days = visiblePlan(trip).map { ids -> ids.mapNotNull { byId[it] } }
+    val plan = visiblePlan(trip)
+    val days = plan.map { ids -> ids.mapNotNull { byId[it] } }
+
+    // The web app can plan a day at the base (BASE_STOP_ID), which this screen
+    // doesn't show: positions on screen skip such stops, the plan's don't.
+    fun planIndex(day: Int, shown: Int): Int {
+        val ids = plan.getOrNull(day) ?: return shown
+        var seen = -1
+        ids.forEachIndexed { i, id ->
+            if (id in byId) {
+                seen += 1
+                if (seen == shown) return i
+            }
+        }
+        return ids.size
+    }
+    fun planRef(ref: StopRef): StopRef = if (ref.day == null) ref else ref.copy(index = planIndex(ref.day, ref.index))
     val daysOf = daysByDestination(trip)
     val unscheduled = data.destinations.filter { it.id !in daysOf }
     val summary = TripSummary(
@@ -257,8 +273,8 @@ fun TripScreen(
     fun drop(ref: StopRef, target: DropZone?) {
         when (target) {
             null -> Unit
-            DropZone.Tray -> if (ref.day != null) store.moveStop(ref, null)
-            is DropZone.Day -> store.moveStop(ref, target.day, target.before)
+            DropZone.Tray -> if (ref.day != null) store.moveStop(planRef(ref), null)
+            is DropZone.Day -> store.moveStop(planRef(ref), target.day, planIndex(target.day, target.before))
         }
     }
 
@@ -331,16 +347,9 @@ fun TripScreen(
                     Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(VmColors.Accent2, RoundedCornerShape(3.dp)))
                 }
 
+                val emptyCardPadding = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
                 if (noPlaces) {
-                    // no places yet: invite to the trip planner
-                    EmptyCard(
-                        icon = "auto_awesome",
-                        title = if (home != null) t("trip.planEmptyTitle", "home" to shortPlaceName(home.name)) else t("trip.planEmptyTitleNoHome"),
-                        body = t("trip.planEmptyBody"),
-                        actionIcon = "travel_explore",
-                        action = t("trip.startPlanner"),
-                        onAction = onOpenPlanner,
-                    )
+                    PlanTripCard(home, onOpenPlanner, emptyCardPadding)
                 } else if (noDates) {
                     EmptyCard(
                         icon = "edit_calendar",
@@ -349,6 +358,7 @@ fun TripScreen(
                         actionIcon = "edit_calendar",
                         action = t("trip.setDates"),
                         onAction = onOpenDates,
+                        modifier = emptyCardPadding,
                     )
                 }
 
@@ -364,8 +374,8 @@ fun TripScreen(
                             drag = drag,
                             onAdd = { onAddToDay(day) },
                             onOpenDetail = onOpenDetail,
-                            onSwap = { index -> onSwap(day, index) },
-                            onRemove = { ref -> store.moveStop(ref, null) },
+                            onSwap = { index -> onSwap(day, planIndex(day, index)) },
+                            onRemove = { ref -> store.moveStop(planRef(ref), null) },
                             onDrop = ::drop,
                             onPickUp = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
                         )
@@ -510,12 +520,43 @@ private fun ReplanButton(label: String, enabled: Boolean, onClick: () -> Unit) {
     }
 }
 
+/** No places yet: the invitation to the trip planner, on the Trip screen and over the empty map. */
 @Composable
-private fun EmptyCard(icon: String, title: String, body: String, actionIcon: String, action: String, onAction: () -> Unit) {
+fun PlanTripCard(
+    home: MainLocation?,
+    onOpenPlanner: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** adds a button for adding a place by hand beside the planner's */
+    onAdd: (() -> Unit)? = null,
+) {
+    val t = LocalTranslator.current
+    EmptyCard(
+        icon = "auto_awesome",
+        title = if (home != null) t("trip.planEmptyTitle", "home" to shortPlaceName(home.name)) else t("trip.planEmptyTitleNoHome"),
+        body = t("trip.planEmptyBody"),
+        actionIcon = "travel_explore",
+        action = t("trip.startPlanner"),
+        onAction = onOpenPlanner,
+        modifier = modifier,
+        onAdd = onAdd,
+    )
+}
+
+@Composable
+private fun EmptyCard(
+    icon: String,
+    title: String,
+    body: String,
+    actionIcon: String,
+    action: String,
+    onAction: () -> Unit,
+    modifier: Modifier = Modifier,
+    onAdd: (() -> Unit)? = null,
+) {
+    val t = LocalTranslator.current
     val shape = RoundedCornerShape(20.dp)
     Column(
-        Modifier
-            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+        modifier
             .fillMaxWidth()
             .background(VmColors.Accent2Tint, shape)
             .border(1.dp, Color(0x590FA9A0), shape)
@@ -525,7 +566,20 @@ private fun EmptyCard(icon: String, title: String, body: String, actionIcon: Str
         Icon(icon, size = 28.dp, tint = VmColors.Accent2)
         VmText(title, Modifier.semantics { heading() }, size = 18.sp, weight = FontWeight.Bold, lineHeight = 1.3.em)
         VmText(body, size = 13.sp, color = VmColors.NavIcon)
-        VmButton(action, onAction, Modifier.padding(top = 4.dp).fillMaxWidth(), icon = actionIcon)
+        Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            VmButton(action, onAction, Modifier.weight(1f), icon = actionIcon)
+            if (onAdd != null) {
+                CircleIconButton(
+                    icon = "add",
+                    contentDescription = t("form.addDestination"),
+                    onClick = onAdd,
+                    size = 46.dp,
+                    iconSize = 24.dp,
+                    tint = Color.White,
+                    background = VmColors.Accent,
+                )
+            }
+        }
     }
 }
 

@@ -6,6 +6,7 @@ import io.github.corum86.vacationmap.logic.formatDuration
 import io.github.corum86.vacationmap.logic.nowIsoInstant
 import io.github.corum86.vacationmap.model.Destination
 import io.github.corum86.vacationmap.model.LinkItem
+import io.github.corum86.vacationmap.model.MainLocation
 import io.github.corum86.vacationmap.model.MustHave
 import io.github.corum86.vacationmap.model.Photo
 import io.github.corum86.vacationmap.model.PlaceSuggestion
@@ -133,6 +134,19 @@ internal fun Destination.withFinding(finding: AiFinding): Destination {
         links = if (link == null) links else links + LinkItem(newId(), link.label, link.url),
     )
 }
+
+/** The home base with the finding saved into it, as a place keeps one (see [withFinding]). */
+internal fun MainLocation.withFinding(finding: AiFinding): MainLocation {
+    val saved = Destination(id = BASE_RESEARCH_ID, name = name, location = location, attractions = attractions, photos = photos, links = links)
+        .withFinding(finding)
+    return copy(attractions = saved.attractions, photos = saved.photos, links = saved.links)
+}
+
+/** The id research gives the home base, which is not a saved place. */
+internal const val BASE_RESEARCH_ID = "base"
+
+/** The research service works on destinations; present the home base as one. */
+internal fun baseAsDestination(home: MainLocation): Destination = Destination(id = BASE_RESEARCH_ID, name = home.name, location = home.location)
 
 /** How many photos, things to do and links the findings come to. */
 internal class FoundTotals(val photos: Int, val facts: Int, val links: Int)

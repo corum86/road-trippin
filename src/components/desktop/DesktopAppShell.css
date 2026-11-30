@@ -201,14 +201,12 @@
 }
 
 .vm-desktop-panel .vm-place-card,
-.vm-desktop-panel .vm-stop-card,
-.vm-desktop-panel .vm-home-card {
+.vm-desktop-panel .vm-stop-card {
   transition: border-color 0.15s ease;
 }
 
 .vm-desktop-panel .vm-place-card:hover,
-.vm-desktop-panel .vm-stop-card:hover,
-.vm-desktop-panel .vm-home-card:hover {
+.vm-desktop-panel .vm-stop-card:hover {
   border-color: var(--border-hover);
 }
 
@@ -538,6 +536,20 @@
   background: rgba(255, 255, 255, 0.12);
 }
 
+/* no places yet: the Trip screen's invitation to the planner, over the map */
+.vm-desktop-plan-card {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 24px;
+  z-index: 1000;
+  width: 380px;
+  max-width: calc(100% - 32px);
+  margin: 0 auto;
+  box-shadow: var(--shadow-lg);
+  animation: vm-rise 0.25s var(--ease-emphasized);
+}
+
 /* ---------- floating Detail / Form ---------- */
 
 .vm-desktop-floating {
@@ -564,7 +576,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .vm-desktop-floating {
+  .vm-desktop-floating,
+  .vm-desktop-plan-card {
     animation: none;
   }
 

@@ -20,14 +20,30 @@ interface PlacesScreenProps {
   data: VacationMapData;
   variant: 'mobile' | 'desktop';
   onOpenDetail: (id: string) => void;
+  /** opens the home base's things to do */
+  onOpenBase: () => void;
   onAdd: () => void;
   /** highlighted card (desktop, where Detail floats beside the list) */
   selectedId?: string | null;
+  /** the base card is highlighted (desktop, its detail floats beside the list) */
+  baseSelected?: boolean;
   /** extra buttons shown beside Add, e.g. AI search */
   addActions?: React.ReactNode;
+  /** the AI research of every place is running: says so above the list */
+  searching?: boolean;
 }
 
-export function PlacesScreen({ data, variant, onOpenDetail, onAdd, selectedId, addActions }: PlacesScreenProps) {
+export function PlacesScreen({
+  data,
+  variant,
+  onOpenDetail,
+  onOpenBase,
+  onAdd,
+  selectedId,
+  baseSelected,
+  addActions,
+  searching,
+}: PlacesScreenProps) {
   const { t, lang } = useI18n();
   const toggleFavorite = useMapDataStore((s) => s.toggleFavorite);
   const [filter, setFilter] = useState<PlacesFilter>('all');
@@ -37,6 +53,8 @@ export function PlacesScreen({ data, variant, onOpenDetail, onAdd, selectedId, a
   const isDesktop = variant === 'desktop';
   const { dateRange } = tripSummary(data, lang);
   const eyebrow = [data.trip.name, dateRange].filter(Boolean).join(' · ');
+  const home = data.mainLocation;
+  const baseThings = home?.attractions?.length ?? 0;
 
   return (
     <div className="vm-screen">
@@ -57,6 +75,39 @@ export function PlacesScreen({ data, variant, onOpenDetail, onAdd, selectedId, a
           <h1 className="vm-screen-title">{t('tabs.places')}</h1>
         )}
 
+        {home && (
+          <div
+            role="button"
+            tabIndex={0}
+            className={`vm-place-card vm-base-card${baseSelected ? ' vm-card-selected' : ''}`}
+            aria-current={baseSelected ? 'true' : undefined}
+            onClick={onOpenBase}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onOpenBase();
+              }
+            }}
+          >
+            <PhotoThumb photo={home.photos?.[0]} className="vm-place-photo" placeholderIcon="home" />
+            <div className="vm-place-text">
+              <div className="vm-base-eyebrow">
+                <Icon name="home" size={14} />
+                {t('base.label')}
+              </div>
+              <div className="vm-place-name">{home.name}</div>
+              <div className="vm-meta">
+                {baseThings === 0
+                  ? t('base.noThings')
+                  : baseThings === 1
+                    ? t('base.thingsOne')
+                    : t('base.thingsMany', { n: baseThings })}
+              </div>
+            </div>
+            <Icon name="chevron_right" size={22} className="vm-base-chevron" />
+          </div>
+        )}
+
         <div className="vm-chips" role="group">
           {FILTERS.map((f) => (
             <button
@@ -71,6 +122,16 @@ export function PlacesScreen({ data, variant, onOpenDetail, onAdd, selectedId, a
             </button>
           ))}
         </div>
+
+        {searching && (
+          <div className="vm-search-notice" role="status">
+            <Icon name="progress_activity" size={24} className="vm-search-notice-spinner" />
+            <div className="vm-search-notice-text">
+              <div className="vm-search-notice-title">{t('ai.scouringTitle')}</div>
+              <div className="vm-meta">{t('ai.scouringBody')}</div>
+            </div>
+          </div>
+        )}
 
         <div className="vm-place-list">
           {visible.map((dest) => (

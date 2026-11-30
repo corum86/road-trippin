@@ -60,6 +60,24 @@
   font-weight: 600;
 }
 
+/* which of the traveller's interests a researched sight serves */
+.vm-fit-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.vm-fit-tag {
+  padding: 1px 7px;
+  border-radius: 9px;
+  /* the outline keeps it readable on a ticked card, which has the same tint */
+  border: 1px solid color-mix(in srgb, var(--accent-2) 25%, transparent);
+  background: var(--accent-2-tint);
+  color: var(--accent-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+
 /* researches every destination with AI (beside Add in Places) */
 .vm-ai-search-btn {
   height: 40px;
@@ -314,6 +332,35 @@
   opacity: 0.6;
 }
 
+/* shown above the list while the AI research runs */
+.vm-search-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 16px 12px;
+  padding: 12px 14px;
+  background: var(--accent-2-tint);
+  border: 1px solid var(--accent-2-indicator);
+  border-radius: var(--radius-md);
+  animation: vm-fade 0.2s ease;
+}
+
+.vm-search-notice-spinner {
+  flex: none;
+  color: var(--accent-2);
+  animation: vm-suggest-spin 0.9s linear infinite;
+}
+
+.vm-search-notice-text {
+  min-width: 0;
+}
+
+.vm-search-notice-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--accent-2-dark);
+}
+
 .vm-place-list {
   display: flex;
   flex-direction: column;
@@ -358,6 +405,34 @@
   align-items: center;
   gap: 6px;
   margin-top: 4px;
+}
+
+/* the home base, above the places and their filters */
+.vm-base-card {
+  margin: 0 16px 12px;
+  background: var(--accent-tint);
+  border-color: transparent;
+}
+
+.vm-base-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.vm-base-chevron {
+  color: var(--text-muted);
+}
+
+.vm-stepper-header .vm-base-chip {
+  margin-right: 6px;
+  background: var(--accent-tint);
+  color: var(--accent);
 }
 
 .vm-place-stars {
@@ -490,8 +565,26 @@
   color: #5c4f40;
 }
 
-.vm-trip-empty-card .vm-btn {
+.vm-trip-empty-card > .vm-btn,
+.vm-trip-empty-actions {
   margin-top: 4px;
+}
+
+/* over the map the card also offers adding a place by hand */
+.vm-trip-empty-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.vm-trip-empty-actions .vm-btn-primary {
+  flex: 1;
+  min-width: 0;
+}
+
+.vm-trip-empty-add {
+  flex: none;
+  width: 46px;
+  padding: 0;
 }
 
 .vm-trip-actions {
@@ -1044,6 +1137,74 @@
   text-transform: capitalize;
 }
 
+/* the title opens the month view: a quiet button, marked by its arrow */
+.vm-dates-month-toggle {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 auto 0 -8px;
+  padding: 6px 6px 6px 8px;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.vm-dates-month-toggle:hover,
+.vm-dates-month-toggle[aria-expanded='true'] {
+  background: var(--surface-3);
+}
+
+.vm-dates-month-toggle .vm-icon {
+  color: var(--text-muted);
+}
+
+/* the year's twelve months, about as tall as a month of days */
+.vm-dates-months {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 10px 12px 6px;
+}
+
+.vm-dates-month-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 56px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-transform: capitalize;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.vm-dates-month-cell:hover {
+  background: var(--surface-3);
+}
+
+.vm-dates-month-cell-today {
+  border-color: var(--text-faint);
+}
+
+.vm-dates-month-cell-current,
+.vm-dates-month-cell-current:hover {
+  border-color: var(--accent-2);
+  background: var(--accent-2);
+  color: #fff;
+  font-weight: 700;
+}
+
 .vm-dates-nav {
   width: 40px;
   height: 40px;
@@ -1248,16 +1409,6 @@
   padding: 0 4px;
 }
 
-.vm-home-card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px;
-  text-align: left;
-  background: var(--surface);
-  border: 1px solid var(--border);
-}
-
 .vm-home-badge {
   width: 40px;
   height: 40px;
@@ -1269,17 +1420,6 @@
   background: linear-gradient(135deg, #ffd166, var(--accent-soft));
   color: #fff;
   font-size: 16px;
-}
-
-.vm-home-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.vm-home-name {
-  font-weight: 600;
 }
 
 .vm-export-card {
@@ -1378,12 +1518,56 @@
   padding: 0 14px;
 }
 
-.vm-sync-code {
+.vm-account-email {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
+  font-weight: 600;
   overflow-wrap: anywhere;
-  user-select: all;
+}
+
+.vm-account-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vm-account-form .vm-btn {
+  margin-top: 2px;
+}
+
+.vm-account-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.vm-account-or::before,
+.vm-account-or::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.vm-account-google {
+  display: flex;
+  justify-content: center;
+  /* Google draws its button in an iframe with a white backing */
+  color-scheme: light;
+}
+
+.vm-account-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.vm-account-confirm p {
+  margin: 0;
+  color: var(--text-muted);
 }
 
 .vm-settings-hint {
@@ -1622,6 +1806,17 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.vm-detail-things-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vm-detail-things .vm-thing:first-of-type {
+  border-top: none;
 }
 
 .vm-attraction {
@@ -2271,4 +2466,286 @@
 .vm-replan-go:disabled {
   opacity: 1;
   background: var(--text-faint);
+}
+
+/* ---------- trip day: the date opens the day's things to do ---------- */
+
+.vm-day-open {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  margin-left: -8px;
+  padding: 0 8px;
+  border-radius: 10px;
+  text-align: left;
+}
+
+.vm-day-open:hover,
+.vm-day-open:focus-visible {
+  background: var(--surface-3);
+}
+
+.vm-dayscreen {
+  display: flex;
+  flex-direction: column;
+}
+
+.vm-dayscreen-title {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.vm-dayscreen-date {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.vm-dayscreen-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 16px 32px;
+}
+
+.vm-dayscreen-body .vm-sheet-hint {
+  margin: 0;
+}
+
+.vm-dayscreen-stop {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 12px 10px;
+}
+
+.vm-dayscreen-stop-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  text-align: left;
+}
+
+.vm-dayscreen-stop-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.vm-dayscreen-empty {
+  padding: 4px 0 6px 28px;
+  font-size: 13px;
+}
+
+.vm-thing {
+  border-top: 1px solid var(--border);
+}
+
+.vm-thing-check {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 0;
+  text-align: left;
+}
+
+.vm-thing-text {
+  flex: 1;
+  min-width: 0;
+  padding-top: 2px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.vm-thing-done .vm-thing-text {
+  font-weight: 600;
+}
+
+.vm-thing-review {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 0 12px 34px;
+}
+
+.vm-thing-review-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* ---------- history ---------- */
+
+.vm-history-top {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 20px 14px;
+}
+
+.vm-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0 16px 16px;
+  list-style: none;
+}
+
+.vm-history-place {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 14px 10px;
+}
+
+.vm-history-place-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  text-align: left;
+}
+
+.vm-history-place-text,
+.vm-history-thing-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vm-history-place-name {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.vm-history-review {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 0 8px 30px;
+}
+
+.vm-history-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-line;
+  color: var(--text);
+}
+
+.vm-history-things {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vm-history-place .vm-history-thing {
+  border-top: 1px solid var(--border);
+}
+
+.vm-history-thing-btn {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 0;
+  text-align: left;
+}
+
+.vm-history-flat .vm-history-thing-btn {
+  padding: 12px 14px;
+}
+
+.vm-history-thing-icon {
+  flex: none;
+}
+
+.vm-history-thing-name {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.vm-history-stars {
+  margin-top: 2px;
+}
+
+.vm-history-empty,
+.vm-history-none {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 32px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.vm-history-list.vm-history-flat {
+  padding: 0 16px 16px;
+}
+
+/* ---------- place photos on the trip, day and history cards ---------- */
+
+.vm-stop-thumb-wrap {
+  position: relative;
+  flex: none;
+}
+
+.vm-stop-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+}
+
+.vm-stop-thumb-badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--surface);
+  border-radius: 9px;
+  background: var(--accent-2);
+  color: #fff;
+}
+
+.vm-dayscreen-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+}
+
+.vm-dayscreen-stop-head {
+  padding: 6px 0;
+}
+
+.vm-history-place-photo {
+  width: 56px;
+  height: 56px;
+  border-radius: 12px;
+}
+
+.vm-history-place-head {
+  padding: 8px 0;
+}
+
+.vm-history-thing-photo {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+}
+
+.vm-history-review {
+  padding-left: 66px;
 }

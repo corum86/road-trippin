@@ -3,6 +3,8 @@ import { persist } from 'zustand/middleware';
 import { v4 as uuidv4 } from 'uuid';
 import {
   CURRENT_DATA_VERSION,
+  type AttractionVisit,
+  type AttractionVisits,
   type Destination,
   type DestinationDraft,
   type PlannedTrip,
@@ -18,6 +20,7 @@ import {
 } from '../types/models';
 import { diffDays, isIsoDate, todayIso } from '../services/dates';
 import {
+  BASE_STOP_ID,
   clampTripEnd,
   emptyTrip,
   movePlanStop,
@@ -73,6 +76,47 @@ function tripFromLegacy(legacy: LegacyTripFields): Partial<Trip> | undefined {
 }
 
 /**
+ * The records of things done, as stored: each with a date, rating or review
+ * of a valid shape, and none that is left with nothing in it.
+ */
+export function sanitizeAttractionVisits(value: unknown): AttractionVisits | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const out: AttractionVisits = {};
+  for (const [name, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const v = raw as Record<string, unknown>;
+    const visit: AttractionVisit = {
+      ...(isIsoDate(v.visitedOn) ? { visitedOn: v.visitedOn } : {}),
+      ...(typeof v.rating === 'number' && [1, 2, 3, 4, 5].includes(v.rating) ? { rating: v.rating as Rating } : {}),
+      ...(typeof v.note === 'string' && v.note.trim() ? { note: v.note } : {}),
+    };
+    if (Object.keys(visit).length > 0) out[name] = visit;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * The home base as stored: its name and location, plus its things to do,
+ * photos, links and notes only when it has any (as the Android app writes it).
+ */
+export function normalizeMainLocation(loc: MainLocation): MainLocation {
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  const attractions = strings(loc.attractions);
+  const photos = Array.isArray(loc.photos) ? loc.photos : [];
+  const links = Array.isArray(loc.links) ? loc.links : [];
+  const attractionVisits = sanitizeAttractionVisits(loc.attractionVisits);
+  return {
+    name: typeof loc.name === 'string' ? loc.name : '',
+    location: loc.location,
+    ...(attractions.length > 0 ? { attractions } : {}),
+    ...(photos.length > 0 ? { photos } : {}),
+    ...(links.length > 0 ? { links } : {}),
+    ...(typeof loc.notes === 'string' ? { notes: loc.notes } : {}),
+    ...(attractionVisits ? { attractionVisits } : {}),
+  };
+}
+
+/**
  * Bring data of any earlier version up to the current shape. Idempotent, so
  * it is safe to run on every entry point: seed fetch, localStorage
  * rehydration and file import.
@@ -90,11 +134,12 @@ export function migrateVacationMapData(raw: VacationMapData): VacationMapData {
       status: dest.status === 'visited' ? 'visited' : 'planned',
       favorite: dest.favorite === true,
       visit: dest.visit ? { ...dest.visit, photos: dest.visit.photos ?? [] } : undefined,
+      attractionVisits: sanitizeAttractionVisits(dest.attractionVisits),
     };
   });
   return {
     version: CURRENT_DATA_VERSION,
-    mainLocation: raw.mainLocation ?? null,
+    mainLocation: raw.mainLocation ? normalizeMainLocation(raw.mainLocation) : null,
     destinations,
     trip: sanitizeTrip(loose.trip ?? tripFromLegacy(loose), new Set(destinations.map((d) => d.id))),
   };
@@ -139,6 +184,11 @@ interface MapDataState {
   addVisitPhoto: (id: string, photo: Photo) => void;
   removeVisitPhoto: (id: string, photoId: string) => void;
   updateVisit: (id: string, patch: Partial<VisitLog>) => void;
+  /**
+   * change the record of one thing to do of a place, or of the home base
+   * (`placeId` BASE_STOP_ID); a field set to undefined is cleared
+   */
+  updateAttractionVisit: (placeId: string, attraction: string, patch: Partial<AttractionVisit>) => void;
   setTripName: (name: string) => void;
   /** delete the trip (name, dates, plan, planner answers), leaving an empty one; the places stay */
   clearTrip: () => void;
@@ -161,6 +211,11 @@ interface MapDataState {
   replaceAllData: (data: VacationMapData) => void;
   /** delete everything: the places, the trip and the home base */
   clearAllData: () => void;
+}
+
+/** A map with nothing on it: no home base, no places, no trip. */
+export function emptyVacationMapData(): VacationMapData {
+  return { version: CURRENT_DATA_VERSION, mainLocation: null, destinations: [], trip: emptyTrip() };
 }
 
 export const useMapDataStore = create<MapDataState>()(
@@ -217,10 +272,12 @@ export const useMapDataStore = create<MapDataState>()(
           if (!current) return;
           // every cached route starts at the home base, so moving it voids them all
           const moved = !current.mainLocation || !sameLocation(current.mainLocation.location, loc.location);
+          // the form edits what the base is, not what was done there
+          const attractionVisits = loc.attractionVisits ?? current.mainLocation?.attractionVisits;
           set({
             data: {
               ...current,
-              mainLocation: loc,
+              mainLocation: normalizeMainLocation({ ...loc, ...(attractionVisits ? { attractionVisits } : {}) }),
               destinations: moved
                 ? current.destinations.map((d) => ({ ...d, routeInfo: undefined }))
                 : current.destinations,
@@ -291,6 +348,22 @@ export const useMapDataStore = create<MapDataState>()(
 
         updateVisit: (id, patch) =>
           mapDestination(id, (d) => ({ ...d, visit: { ...ensureVisit(d), ...patch } })),
+
+        updateAttractionVisit: (placeId, attraction, patch) => {
+          const current = get().data;
+          if (!current) return;
+          const apply = (visits: AttractionVisits | undefined) =>
+            sanitizeAttractionVisits({ ...visits, [attraction]: { ...visits?.[attraction], ...patch } });
+          if (placeId === BASE_STOP_ID) {
+            const home = current.mainLocation;
+            if (!home) return;
+            const { attractionVisits: _old, ...rest } = home;
+            const attractionVisits = apply(home.attractionVisits);
+            set({ data: { ...current, mainLocation: { ...rest, ...(attractionVisits ? { attractionVisits } : {}) } } });
+            return;
+          }
+          mapDestination(placeId, (d) => ({ ...d, attractionVisits: apply(d.attractionVisits) }));
+        },
 
         setTripName: (name) => updateTrip((trip) => ({ ...trip, name })),
 
@@ -378,9 +451,21 @@ export const useMapDataStore = create<MapDataState>()(
             }
           }
           const plan = planned.plan.map((ids) => [...new Set(ids.map((id) => idMap.get(id) ?? id))]);
+          const home = current.mainLocation;
+          const { base } = planned;
+          const mainLocation =
+            home && base
+              ? {
+                  ...home,
+                  photos: unionBy(home.photos ?? [], base.photos, (p) => p.url),
+                  links: unionBy(home.links ?? [], base.links, (l) => l.url),
+                  attractions: unionBy(home.attractions ?? [], base.attractions, (a) => a.trim().toLowerCase()),
+                }
+              : home;
           set({
             data: {
               ...current,
+              mainLocation,
               destinations,
               trip: {
                 name: planned.name,
@@ -401,16 +486,7 @@ export const useMapDataStore = create<MapDataState>()(
         clearAllData: () => {
           const current = get().data;
           if (!current) return;
-          set({
-            data: {
-              version: CURRENT_DATA_VERSION,
-              mainLocation: null,
-              destinations: [],
-              trip: emptyTrip(),
-            },
-            selectedDestinationId: null,
-            loadError: null,
-          });
+          set({ data: emptyVacationMapData(), selectedDestinationId: null, loadError: null });
         },
       };
     },

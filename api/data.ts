@@ -1,55 +1,23 @@
 /// <reference types="node" />
-import { MongoClient, type Collection, type Document } from 'mongodb';
+import type { Collection, Document } from 'mongodb';
+import { findSession, json, withDb, type MapDocument } from './_shared.js';
 
 /**
- * Cloud copy of the vacation data: one MongoDB document per map, keyed by the
- * map's sync code. Runs as a Vercel Function; the Vite dev and preview servers
- * mount the same handlers (see vite.config.ts).
+ * Cloud copy of the vacation data: one MongoDB document per account, keyed by
+ * the account's id. The request's session (see api/auth.ts) says whose map it
+ * is. Runs as a Vercel Function; the Vite dev and preview servers mount the
+ * same handlers (see vite.config.ts).
  *
- *   GET /api/data?id=<code>[&rev=<n>]  → { revision, data? }
- *   PUT /api/data?id=<code>  { data }  → { revision }
+ *   GET /api/data[?rev=<n>]  → { revision, data? }
+ *   PUT /api/data  { data }  → { revision }
  *
- * `revision` counts the saves and is null while nothing is saved under the
- * code. A GET that names the current revision gets no `data` back, so checking
- * for changes doesn't re-download the map.
- *
- * Kept free of imports from src/: Vercel compiles this file on its own.
+ * `revision` counts the saves and is null while the account has nothing saved.
+ * A GET that names the current revision gets no `data` back, so checking for
+ * changes doesn't re-download the map. Without a session both answer 401.
  */
 
-interface MapDocument {
-  /** the sync code */
-  _id: string;
-  revision: number;
-  updatedAt: Date;
-  data: Document;
-}
-
-// the app's sync codes are v4 UUIDs: unguessable, so knowing one is the access check
-const SYNC_CODE_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Vercel rejects larger request bodies itself; enforced here so local dev behaves the same
 const MAX_BODY_BYTES = 4.5 * 1024 * 1024;
-
-let clientPromise: Promise<MongoClient> | undefined;
-
-/** The maps collection, on a connection reused across requests; null when no database is configured. */
-async function getMaps(): Promise<Collection<MapDocument> | null> {
-  const uri = process.env.MONGODB_URI;
-  if (!uri) return null;
-  if (!clientPromise) {
-    const connecting = new MongoClient(uri, { serverSelectionTimeoutMS: 8000 }).connect();
-    clientPromise = connecting;
-    // a failed connection must not be cached: the next request tries again
-    connecting.catch(() => {
-      if (clientPromise === connecting) clientPromise = undefined;
-    });
-  }
-  const client = await clientPromise;
-  return client.db(process.env.MONGODB_DB || 'vacation_map').collection<MapDocument>('maps');
-}
-
-function json(body: unknown, status = 200): Response {
-  return Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
-}
 
 /** Same shape check the app runs on imported files. */
 function isVacationMapData(value: unknown): value is Document {
@@ -63,23 +31,16 @@ function isVacationMapData(value: unknown): value is Document {
   );
 }
 
-/** Resolve the request's map and run `action` on it, turning failures into JSON errors. */
-async function withMap(
+/** Run `action` on the map of the account the request is signed in to. */
+function withMap(
   request: Request,
   action: (maps: Collection<MapDocument>, id: string, url: URL) => Promise<Response>,
 ): Promise<Response> {
-  const url = new URL(request.url);
-  const id = url.searchParams.get('id') ?? '';
-  if (!SYNC_CODE_PATTERN.test(id)) return json({ error: 'invalid_id' }, 400);
-  try {
-    const maps = await getMaps();
-    // 501 rather than 503: the app stops asking instead of retrying
-    if (!maps) return json({ error: 'not_configured' }, 501);
-    return await action(maps, id, url);
-  } catch (err) {
-    console.error('vacation data request failed:', err);
-    return json({ error: 'database_unavailable' }, 503);
-  }
+  return withDb(async (db) => {
+    const session = await findSession(db, request);
+    if (!session) return json({ error: 'unauthorized' }, 401);
+    return action(db.collection<MapDocument>('maps'), session.userId, new URL(request.url));
+  });
 }
 
 export function GET(request: Request): Promise<Response> {

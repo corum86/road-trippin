@@ -76,7 +76,7 @@ internal fun parseCoordinate(text: String, limit: Double): Double? {
 /** A stored coordinate as editable text: all its digits, no exponent. */
 internal fun coordinateText(value: Double): String = BigDecimal(value.toString()).stripTrailingZeros().toPlainString()
 
-/** Add or edit a destination, or edit the home base: name, location and (for places) details. */
+/** Add or edit a destination, or edit the home base: name, location, things to do, notes, photos and links. */
 @Composable
 fun LocationFormScreen(
     kind: LocationFormKind,
@@ -90,16 +90,16 @@ fun LocationFormScreen(
     val t = LocalTranslator.current
     val dest = (kind as? LocationFormKind.DestinationForm)?.initial
     val home = (kind as? LocationFormKind.HomeForm)?.initial
-    val isDestination = kind is LocationFormKind.DestinationForm
     val initialLocation = dest?.location ?: home?.location
 
     var name by remember { mutableStateOf(dest?.name ?: home?.name ?: "") }
     var lat by remember { mutableStateOf(initialLocation?.let { coordinateText(it.lat) } ?: "") }
     var lng by remember { mutableStateOf(initialLocation?.let { coordinateText(it.lng) } ?: "") }
-    var attractions by remember { mutableStateOf(dest?.attractions?.joinToString("\n") ?: "") }
-    var notes by remember { mutableStateOf(dest?.notes ?: "") }
-    var photos by remember { mutableStateOf(dest?.photos ?: emptyList()) }
-    var links by remember { mutableStateOf(dest?.links ?: emptyList()) }
+    // a place and the home base both keep things to do, notes, photos and links
+    var attractions by remember { mutableStateOf((dest?.attractions ?: home?.attractions)?.joinToString("\n") ?: "") }
+    var notes by remember { mutableStateOf(dest?.notes ?: home?.notes ?: "") }
+    var photos by remember { mutableStateOf(dest?.photos ?: home?.photos ?: emptyList()) }
+    var links by remember { mutableStateOf(dest?.links ?: home?.links ?: emptyList()) }
     var locationError by remember { mutableStateOf(false) }
 
     LaunchedEffect(pickedLocation) {
@@ -126,16 +126,29 @@ fun LocationFormScreen(
             return
         }
         val location = LatLng(latValue, lngValue)
+        val savedAttractions = attractions.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+        val savedPhotos = photos.filter { it.url.isNotBlank() }.map { it.copy(url = it.url.trim(), caption = it.caption?.trim()?.ifEmpty { null }) }
+        val savedLinks = links.filter { it.url.isNotBlank() && it.label.isNotBlank() }.map { it.copy(url = it.url.trim(), label = it.label.trim()) }
+        val savedNotes = notes.trim().ifEmpty { null }
         when (kind) {
-            is LocationFormKind.HomeForm -> kind.onSave(MainLocation(name.trim().ifEmpty { t("form.homeBase") }, location))
+            is LocationFormKind.HomeForm -> kind.onSave(
+                MainLocation(
+                    name = name.trim().ifEmpty { t("form.homeBase") },
+                    location = location,
+                    attractions = savedAttractions,
+                    photos = savedPhotos,
+                    links = savedLinks,
+                    notes = savedNotes,
+                ),
+            )
             is LocationFormKind.DestinationForm -> kind.onSave(
                 DestinationDraft(
                     name = name.trim().ifEmpty { t("form.untitledDestination") },
                     location = location,
-                    attractions = attractions.split('\n').map { it.trim() }.filter { it.isNotEmpty() },
-                    photos = photos.filter { it.url.isNotBlank() }.map { it.copy(url = it.url.trim(), caption = it.caption?.trim()?.ifEmpty { null }) },
-                    links = links.filter { it.url.isNotBlank() && it.label.isNotBlank() }.map { it.copy(url = it.url.trim(), label = it.label.trim()) },
-                    notes = notes.trim().ifEmpty { null },
+                    attractions = savedAttractions,
+                    photos = savedPhotos,
+                    links = savedLinks,
+                    notes = savedNotes,
                     routeInfo = kind.initial?.routeInfo,
                 ),
             )
@@ -213,47 +226,45 @@ fun LocationFormScreen(
                     if (locationError) FormError(t("form.needLocation"))
                 }
 
-                if (isDestination) {
-                    Field(t("form.attractions")) {
-                        VmTextField(attractions, { attractions = it }, placeholder = t("form.onePerLine"), lines = 3)
-                    }
-                    Field(t("form.notes")) { VmTextField(notes, { notes = it }, lines = 3) }
+                Field(if (kind is LocationFormKind.HomeForm) t("base.thingsToDo") else t("form.attractions")) {
+                    VmTextField(attractions, { attractions = it }, placeholder = t("form.onePerLine"), lines = 3)
+                }
+                Field(t("form.notes")) { VmTextField(notes, { notes = it }, lines = 3) }
 
-                    RowsCard(t("form.photos"), t("form.addPhoto"), onAdd = { photos = photos + Photo(newId(), "", "") }) {
-                        photos.forEachIndexed { i, photo ->
-                            RowFields(onRemove = { photos = photos.filterIndexed { index, _ -> index != i } }) {
-                                VmTextFieldSmall(
-                                    photo.url,
-                                    { url -> photos = photos.mapIndexed { index, p -> if (index == i) p.copy(url = url) else p } },
-                                    placeholder = "https://…",
-                                    keyboardType = KeyboardType.Uri,
-                                    capitalization = KeyboardCapitalization.None,
-                                )
-                                VmTextFieldSmall(
-                                    photo.caption ?: "",
-                                    { caption -> photos = photos.mapIndexed { index, p -> if (index == i) p.copy(caption = caption) else p } },
-                                    placeholder = t("form.captionPlaceholder"),
-                                )
-                            }
+                RowsCard(t("form.photos"), t("form.addPhoto"), onAdd = { photos = photos + Photo(newId(), "", "") }) {
+                    photos.forEachIndexed { i, photo ->
+                        RowFields(onRemove = { photos = photos.filterIndexed { index, _ -> index != i } }) {
+                            VmTextFieldSmall(
+                                photo.url,
+                                { url -> photos = photos.mapIndexed { index, p -> if (index == i) p.copy(url = url) else p } },
+                                placeholder = "https://…",
+                                keyboardType = KeyboardType.Uri,
+                                capitalization = KeyboardCapitalization.None,
+                            )
+                            VmTextFieldSmall(
+                                photo.caption ?: "",
+                                { caption -> photos = photos.mapIndexed { index, p -> if (index == i) p.copy(caption = caption) else p } },
+                                placeholder = t("form.captionPlaceholder"),
+                            )
                         }
                     }
+                }
 
-                    RowsCard(t("form.links"), t("form.addLink"), onAdd = { links = links + LinkItem(newId(), "", "") }) {
-                        links.forEachIndexed { i, link ->
-                            RowFields(onRemove = { links = links.filterIndexed { index, _ -> index != i } }) {
-                                VmTextFieldSmall(
-                                    link.label,
-                                    { label -> links = links.mapIndexed { index, l -> if (index == i) l.copy(label = label) else l } },
-                                    placeholder = t("form.labelPlaceholder"),
-                                )
-                                VmTextFieldSmall(
-                                    link.url,
-                                    { url -> links = links.mapIndexed { index, l -> if (index == i) l.copy(url = url) else l } },
-                                    placeholder = "https://…",
-                                    keyboardType = KeyboardType.Uri,
-                                    capitalization = KeyboardCapitalization.None,
-                                )
-                            }
+                RowsCard(t("form.links"), t("form.addLink"), onAdd = { links = links + LinkItem(newId(), "", "") }) {
+                    links.forEachIndexed { i, link ->
+                        RowFields(onRemove = { links = links.filterIndexed { index, _ -> index != i } }) {
+                            VmTextFieldSmall(
+                                link.label,
+                                { label -> links = links.mapIndexed { index, l -> if (index == i) l.copy(label = label) else l } },
+                                placeholder = t("form.labelPlaceholder"),
+                            )
+                            VmTextFieldSmall(
+                                link.url,
+                                { url -> links = links.mapIndexed { index, l -> if (index == i) l.copy(url = url) else l } },
+                                placeholder = "https://…",
+                                keyboardType = KeyboardType.Uri,
+                                capitalization = KeyboardCapitalization.None,
+                            )
                         }
                     }
                 }

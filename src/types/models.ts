@@ -43,6 +43,21 @@ export interface VisitLog {
   photos: Photo[];
 }
 
+/**
+ * The traveller's record of one thing to do: done on `visitedOn`, with a
+ * rating and a review. Unticking clears only `visitedOn`, so a review
+ * written before survives an accidental untick.
+ */
+export interface AttractionVisit {
+  /** ISO date (YYYY-MM-DD); absent while not done */
+  visitedOn?: string;
+  rating?: Rating;
+  note?: string;
+}
+
+/** thing to do (its text, as in `attractions`) → its record */
+export type AttractionVisits = Record<string, AttractionVisit>;
+
 export interface Destination {
   id: string;
   name: string;
@@ -55,14 +70,26 @@ export interface Destination {
   status: TripStatus;
   favorite: boolean;
   visit?: VisitLog;
+  /** kept by the text of the thing to do, so it outlives that thing's removal from the list */
+  attractionVisits?: AttractionVisits;
 }
 
 /** What the edit forms produce: everything except identity and trip-tracking state. */
-export type DestinationDraft = Omit<Destination, 'id' | 'status' | 'favorite' | 'visit'>;
+export type DestinationDraft = Omit<Destination, 'id' | 'status' | 'favorite' | 'visit' | 'attractionVisits'>;
 
+/**
+ * The home base. Its things to do, photos, links and notes are kept like a
+ * place's, but only when it has any: a base without them is stored as just
+ * its name and location.
+ */
 export interface MainLocation {
   name: string;
   location: LatLng;
+  attractions?: string[];
+  photos?: Photo[];
+  links?: LinkItem[];
+  notes?: string;
+  attractionVisits?: AttractionVisits;
 }
 
 export interface Trip {
@@ -73,7 +100,8 @@ export interface Trip {
   /** ISO date (YYYY-MM-DD), inclusive */
   endDate: string | null;
   /**
-   * plan[dayIndex] = ordered destination ids for that day. A place may be on
+   * plan[dayIndex] = ordered destination ids for that day, where BASE_STOP_ID
+   * ("base") stands for a day at the home base. A place may be on
    * several days (a revisit) but at most once per day. Indexed by day rather
    * than date, so moving the trip keeps the plan. It may be longer than the
    * date range: days cut off by shortening the trip are kept (their stops
@@ -90,6 +118,13 @@ export type TravelGroup = 'couple' | 'family' | 'friends';
 export type TravelStyle = 'relaxed' | 'active' | 'sightseeing' | 'culture' | 'food' | 'nature';
 export type MustHave = 'beach' | 'food' | 'kids' | 'nightlife';
 export type BudgetLevel = 1 | 2 | 3;
+
+/**
+ * What a traveller is after, as research understands it: the planner's group,
+ * styles and must-haves in one list. "Kids' activities" asks for the same
+ * things as the family group, and "Good food" for the same as the food style.
+ */
+export type Interest = TravelGroup | TravelStyle | 'beach' | 'nightlife';
 
 export interface TripPreferences {
   /** one-way drive limit from the home base, in minutes; null = no limit */
@@ -141,6 +176,8 @@ export interface PlannedTrip {
   endDate: string;
   plan: string[][];
   places: PlannedPlace[];
+  /** what the review kept for the home base: added to it */
+  base?: Pick<PlannedPlace, 'photos' | 'attractions' | 'links'>;
   preferences: TripPreferences;
   suggestions: PlaceSuggestion[];
 }

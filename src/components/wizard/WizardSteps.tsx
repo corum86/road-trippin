@@ -1,12 +1,15 @@
 import type { BudgetLevel, MainLocation, MustHave, PlaceSuggestion, TravelGroup, TravelStyle } from '../../types/models';
-import type { DestinationAiResult } from '../../types/ai';
+import type { DestinationAiResult, ResearchPlace } from '../../types/ai';
 import { useI18n, type TranslateFn } from '../../i18n/context';
 import { addDays, formatDayLabel } from '../../services/dates';
 import { formatDuration } from '../../services/routeFormat';
 import { countFindings, domainOf } from '../../services/aiFindings';
+import { findingIcon } from '../../services/interests';
 import { dayDriveMinutes } from '../../services/tripPlan';
 import type { MatchReason, RankedSuggestion } from '../../services/tripSuggestions';
 import { Icon } from '../ui/Icon';
+import { InterestTags } from '../ui/InterestTags';
+import { PhotoCredit } from '../ui/PhotoCredit';
 import { SectionLabel } from '../ui/SectionLabel';
 import { DateRangeFields, MonthCalendar } from '../screens/RangeCalendar';
 import type { DateRangeSelection } from '../screens/rangeSelection';
@@ -275,6 +278,11 @@ interface PlacesStepProps {
   savedIds: Set<string>;
   topIds: string[];
   thumbnails: Record<string, string>;
+  /** the base's own photo, or one found near it */
+  basePhoto?: string;
+  /** whether the base is researched too */
+  includeBase: boolean;
+  onToggleBase: () => void;
   dayCount: number;
   recommended: number;
   onToggle: (id: string) => void;
@@ -291,6 +299,9 @@ export function PlacesStep({
   savedIds,
   topIds,
   thumbnails,
+  basePhoto,
+  includeBase,
+  onToggleBase,
   dayCount,
   recommended,
   onToggle,
@@ -331,6 +342,34 @@ export function PlacesStep({
         </button>
       </div>
       <div className="vm-wizard-suggestions">
+        {/* the base first: step 7 researches it first, for the days spent there */}
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={includeBase}
+          className={`vm-wizard-sugg${includeBase ? ' vm-wizard-on' : ''}`}
+          onClick={onToggleBase}
+        >
+          <span className="vm-thumb vm-wizard-sugg-photo">
+            {basePhoto ? <img src={basePhoto} alt="" loading="lazy" /> : <Icon name="home" size={22} />}
+          </span>
+          <span className="vm-wizard-sugg-body">
+            <span className="vm-wizard-sugg-head">
+              <span className="vm-wizard-sugg-name">{home.name}</span>
+              <Icon
+                name={includeBase ? 'check_box' : 'check_box_outline_blank'}
+                size={24}
+                filled={includeBase}
+                className={includeBase ? 'vm-text-teal' : 'vm-text-faint'}
+              />
+            </span>
+            <span className="vm-wizard-sugg-drive">
+              <Icon name="home" size={16} />
+              {t('form.homeBase')}
+            </span>
+            <span className="vm-wizard-sugg-blurb">{t('wizard.baseIncluded')}</span>
+          </span>
+        </button>
         {ranked.map(({ suggestion: s, reasons }) => {
           const active = selected.includes(s.id);
           return (
@@ -384,7 +423,8 @@ export function PlacesStep({
 // ---------------------------------------------------------------- 7 research
 
 interface ResearchStepProps {
-  places: PlaceSuggestion[];
+  /** the home base first, then the picked places */
+  places: Pick<ResearchPlace, 'id' | 'name'>[];
   research: Record<string, ResearchState>;
   onRetry: (id: string) => void;
 }
@@ -434,7 +474,9 @@ export function ResearchStep({ places, research, onRetry }: ResearchStepProps) {
 // ---------------------------------------------------------------- 8 review
 
 interface ReviewStepProps {
-  place: PlaceSuggestion;
+  name: string;
+  /** under the name: the drive there, or that it is the home base */
+  meta: string;
   index: number;
   total: number;
   result: DestinationAiResult | null;
@@ -444,7 +486,7 @@ interface ReviewStepProps {
   onPicks: (picks: boolean[]) => void;
 }
 
-export function ReviewStep({ place, index, total, result, picks, thumbnail, onPicks }: ReviewStepProps) {
+export function ReviewStep({ name, meta, index, total, result, picks, thumbnail, onPicks }: ReviewStepProps) {
   const { t } = useI18n();
   const findings = result?.findings ?? [];
   const allOn = findings.length > 0 && findings.every((_, i) => picks[i]);
@@ -458,8 +500,8 @@ export function ReviewStep({ place, index, total, result, picks, thumbnail, onPi
         </span>
         <span className="vm-wizard-option-text">
           <span className="vm-wizard-review-counter">{t('wizard.placeOf', { i: index + 1, n: total })}</span>
-          <span className="vm-wizard-review-name">{place.name}</span>
-          <span className="vm-meta">{driveLine(place, t)}</span>
+          <span className="vm-wizard-review-name">{name}</span>
+          <span className="vm-meta">{meta}</span>
         </span>
       </div>
       {result?.grounded && (
@@ -494,10 +536,15 @@ export function ReviewStep({ place, index, total, result, picks, thumbnail, onPi
                 onClick={() => onPicks(findings.map((_, j) => (j === i ? !on : !!picks[j])))}
               >
                 <span className="vm-wizard-card-photo">
-                  {finding.photo ? (
-                    <img src={finding.photo.imageUrl} alt={finding.photo.sourceTitle} loading="lazy" />
-                  ) : (
-                    <Icon name="landscape" size={32} />
+                  {/* the icon stays under the photo, and shows when it does not load */}
+                  <Icon name={findingIcon(finding.fits)} size={32} />
+                  {finding.photo && (
+                    <img
+                      src={finding.photo.imageUrl}
+                      alt={finding.photo.sourceTitle}
+                      loading="lazy"
+                      onError={(e) => (e.currentTarget.style.display = 'none')}
+                    />
                   )}
                   <span className="vm-wizard-photo-badge">
                     <Icon name={on ? 'check' : 'add'} size={18} />
@@ -505,9 +552,16 @@ export function ReviewStep({ place, index, total, result, picks, thumbnail, onPi
                 </span>
                 <span className="vm-wizard-card-body">
                   {finding.name && <span className="vm-wizard-card-name">{finding.name}</span>}
+                  <InterestTags fits={finding.fits} />
                   {finding.text && <span className="vm-wizard-card-text">{finding.text}</span>}
                 </span>
               </button>
+              {/* over the photo, but outside the tick button: a link can't sit inside one */}
+              {finding.photo?.credit && (
+                <span className="vm-wizard-photo-credit">
+                  <PhotoCredit credit={finding.photo.credit} />
+                </span>
+              )}
               {finding.link && (
                 <a
                   className="vm-wizard-card-link"
@@ -544,10 +598,13 @@ export function PlanStep({ plan, places, startDate, savedCount, found }: PlanSte
   return (
     <>
       <div className="vm-wizard-plan-chips">
-        <span className="vm-wizard-plan-chip vm-wizard-plan-chip-saved">
-          <Icon name="bookmark_added" size={18} />
-          {t('wizard.savedLine', { n: savedCount })}
-        </span>
+        {/* nothing is saved to Places on a trip that stays at the base */}
+        {savedCount > 0 && (
+          <span className="vm-wizard-plan-chip vm-wizard-plan-chip-saved">
+            <Icon name="bookmark_added" size={18} />
+            {t('wizard.savedLine', { n: savedCount })}
+          </span>
+        )}
         <span className="vm-wizard-plan-chip">
           {t('wizard.foundLine', { i: found.photos, t: found.facts, l: found.links })}
         </span>

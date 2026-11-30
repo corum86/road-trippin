@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,6 +43,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.github.corum86.vacationmap.i18n.LocalTranslator
+import io.github.corum86.vacationmap.logic.Interest
 import io.github.corum86.vacationmap.model.Photo
 import io.github.corum86.vacationmap.model.TripStatus
 import io.github.corum86.vacationmap.ui.theme.VmColors
@@ -102,6 +105,40 @@ fun GroundedChip(modifier: Modifier = Modifier) {
     ) {
         Icon("travel_explore", size = 16.dp, tint = VmColors.Accent2)
         VmText(LocalTranslator.current("ai.grounded"), size = 12.sp, weight = FontWeight.SemiBold, color = VmColors.Accent2)
+    }
+}
+
+/** Marks the home base in the research review. */
+@Composable
+fun BaseChip(modifier: Modifier = Modifier) {
+    Row(
+        modifier.background(VmColors.AccentTint, RoundedCornerShape(12.dp)).padding(start = 8.dp, end = 10.dp, top = 3.dp, bottom = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon("home", size = 16.dp, tint = VmColors.Accent)
+        VmText(LocalTranslator.current("base.label"), size = 12.sp, weight = FontWeight.SemiBold, color = VmColors.Accent)
+    }
+}
+
+/** The traveller's interests a researched sight serves, as small tags; nothing when there are none. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun InterestTags(fits: List<Interest>, modifier: Modifier = Modifier) {
+    if (fits.isEmpty()) return
+    val t = LocalTranslator.current
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (interest in fits) {
+            Box(
+                Modifier
+                    .background(VmColors.Accent2Tint, RoundedCornerShape(9.dp))
+                    // the outline keeps it readable on a ticked card, which has the same tint
+                    .border(1.dp, VmColors.Accent2.copy(alpha = 0.25f), RoundedCornerShape(9.dp))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                VmText(t(interest.labelKey), size = 11.sp, weight = FontWeight.SemiBold, color = VmColors.Accent2, maxLines = 1)
+            }
+        }
     }
 }
 
@@ -281,12 +318,17 @@ private fun stripesBrush(): Brush {
 
 /** Square photo slot: the destination's first photo, or a striped placeholder. */
 @Composable
-fun PhotoThumb(photo: Photo?, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(12.dp)) {
+fun PhotoThumb(
+    photo: Photo?,
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(12.dp),
+    placeholderIcon: String = "landscape",
+) {
     Box(modifier.clip(shape).background(stripesBrush()), contentAlignment = Alignment.Center) {
         if (photo != null) {
             PhotoImage(photo.url, photo.caption, Modifier.fillMaxSize())
         } else {
-            Icon("landscape", size = 22.dp, tint = VmColors.TextMuted)
+            Icon(placeholderIcon, size = 22.dp, tint = VmColors.TextMuted)
         }
     }
 }

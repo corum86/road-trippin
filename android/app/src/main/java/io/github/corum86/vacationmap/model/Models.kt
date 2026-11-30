@@ -70,6 +70,20 @@ data class VisitLog(
     val photos: List<Photo> = emptyList(),
 )
 
+/**
+ * The traveller's record of one thing to do (kept by its text): done on
+ * `visitedOn`, with a rating and a review. The web app writes these; this
+ * app keeps them as they are.
+ */
+@Serializable
+data class AttractionVisit(
+    /** ISO date (YYYY-MM-DD); absent while not done */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val visitedOn: String? = null,
+    /** 1…5 */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val rating: Int? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val note: String? = null,
+)
+
 @Serializable
 data class Destination(
     val id: String,
@@ -83,6 +97,8 @@ data class Destination(
     val status: TripStatus = TripStatus.Planned,
     val favorite: Boolean = false,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val visit: VisitLog? = null,
+    /** thing to do → its record */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val attractionVisits: Map<String, AttractionVisit>? = null,
 )
 
 /** What the edit forms produce: everything except identity and trip-tracking state. */
@@ -96,8 +112,22 @@ data class DestinationDraft(
     val routeInfo: RouteInfo? = null,
 )
 
+/**
+ * The home base. Its things to do, photos, links and notes are kept like a
+ * place's, but only when it has any: a base without them is stored as just
+ * its name and location, as the web app stores it.
+ */
 @Serializable
-data class MainLocation(val name: String, val location: LatLng)
+data class MainLocation(
+    val name: String,
+    val location: LatLng,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val attractions: List<String> = emptyList(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val photos: List<Photo> = emptyList(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val links: List<LinkItem> = emptyList(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val notes: String? = null,
+    /** thing to do → its record */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val attractionVisits: Map<String, AttractionVisit>? = null,
+)
 
 @Serializable
 enum class TravelGroup(val id: String) {

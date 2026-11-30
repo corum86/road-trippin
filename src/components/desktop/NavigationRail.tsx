@@ -2,12 +2,13 @@ import { useI18n } from '../../i18n/context';
 import type { TranslationKey } from '../../i18n/translations';
 import { Icon } from '../ui/Icon';
 
-export type DesktopTab = 'map' | 'places' | 'trip' | 'settings';
+export type DesktopTab = 'map' | 'places' | 'trip' | 'history' | 'settings';
 
 const TABS: Array<{ id: DesktopTab; icon: string; labelKey: TranslationKey }> = [
   { id: 'map', icon: 'map', labelKey: 'tabs.map' },
   { id: 'places', icon: 'pin_drop', labelKey: 'tabs.places' },
   { id: 'trip', icon: 'luggage', labelKey: 'tabs.trip' },
+  { id: 'history', icon: 'history', labelKey: 'tabs.history' },
   { id: 'settings', icon: 'settings', labelKey: 'tabs.settings' },
 ];
 

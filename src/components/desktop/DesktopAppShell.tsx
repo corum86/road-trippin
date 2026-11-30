@@ -15,11 +15,16 @@ import { PlacesScreen } from '../screens/PlacesScreen';
 import { TripScreen } from '../screens/TripScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { DestinationDetailScreen } from '../screens/DestinationDetailScreen';
+import { BaseDetailScreen } from '../screens/BaseDetailScreen';
+import { DayScreen } from '../screens/DayScreen';
+import { HistoryScreen } from '../screens/HistoryScreen';
+import { BASE_STOP_ID } from '../../services/tripPlan';
 import { LocationFormScreen } from '../screens/LocationFormScreen';
 import { TripDatesPicker } from '../screens/TripDatesPicker';
 import { AddToDaySheet } from '../screens/AddToDaySheet';
 import { SwapSheet } from '../screens/SwapSheet';
 import { ReplanSheet } from '../screens/ReplanSheet';
+import { PlanTripCard } from '../screens/PlanTripCard';
 import { TripWizard } from '../wizard/TripWizard';
 import { ConfirmDeleteDialog } from '../ui/ConfirmDeleteDialog';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
@@ -33,7 +38,14 @@ import './DesktopAppShell.css';
 
 type PanelTab = Exclude<DesktopTab, 'map'>;
 
-type Floating = { kind: 'detail' } | { kind: 'destination-form'; id: string | null } | { kind: 'home-form' };
+type Floating =
+  | { kind: 'detail' }
+  | { kind: 'base' }
+  /** one trip day's things to do */
+  | { kind: 'day'; day: number }
+  | { kind: 'destination-form'; id: string | null }
+  /** `fromBase`: opened from the base's detail, which it returns to */
+  | { kind: 'home-form'; fromBase?: boolean };
 
 /** Trip planning overlays: the date-range popover and the add-to-day dialog. */
 type TripOverlay =
@@ -46,6 +58,8 @@ type TripOverlay =
 // (bottom), and the floating Detail/Form panel (right) when it is open.
 const FIT_PADDING: MapPadding = { top: 120, right: 140, bottom: 70, left: 90 };
 const FLOATING_PANEL_CLEARANCE = 470;
+// with no places yet the plan-a-trip card sits over the bottom of the map
+const PLAN_CARD_CLEARANCE = 270;
 // breathing room between the export frame and the outermost coordinates;
 // pins and their labels draw above/beside the point, so the top needs more
 const FRAME_FIT_MARGIN = { top: 72, side: 40, bottom: 28 };
@@ -80,13 +94,14 @@ export function DesktopAppShell() {
   const applyPlannedTrip = useMapDataStore((s) => s.applyPlannedTrip);
   const clearTrip = useMapDataStore((s) => s.clearTrip);
   const clearAllData = useMapDataStore((s) => s.clearAllData);
-  const cloudSync = useCloudSyncStore((s) => s.status !== 'unavailable');
+  const signedIn = useCloudSyncStore((s) => s.user !== null);
 
   const [tab, setTab] = useState<DesktopTab>('places');
   // keeps showing while the panel collapses for the Map tab
   const [panelTab, setPanelTab] = useState<PanelTab>('places');
   const [floating, setFloating] = useState<Floating | null>(null);
   const [picking, setPicking] = useState(false);
+  const [aiSearching, setAiSearching] = useState(false);
   const [pickedLocation, setPickedLocation] = useState<PickedLocation | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<'clear-trip' | 'reset' | null>(null);
@@ -141,6 +156,7 @@ export function DesktopAppShell() {
 
   const selected = data?.destinations.find((d) => d.id === selectedId) ?? null;
   const detailOpen = floating?.kind === 'detail' && !!selected;
+  const baseOpen = floating?.kind === 'base' && !!data?.mainLocation;
 
   function closeDetail() {
     setFloating(null);
@@ -150,8 +166,10 @@ export function DesktopAppShell() {
   function closeForm() {
     setPicking(false);
     setPlannerSuspended(false);
-    // cancelling an edit returns to that destination's Detail
-    setFloating(floating?.kind === 'destination-form' && floating.id ? { kind: 'detail' } : null);
+    // cancelling an edit returns to that destination's Detail (or the base's)
+    if (floating?.kind === 'destination-form' && floating.id) setFloating({ kind: 'detail' });
+    else if (floating?.kind === 'home-form' && floating.fromBase) setFloating({ kind: 'base' });
+    else setFloating(null);
   }
 
   // Esc closes the innermost thing: dialog → picking → floating panel
@@ -162,7 +180,7 @@ export function DesktopAppShell() {
     if (confirmDeleteId) setConfirmDeleteId(null);
     else if (confirming) setConfirming(null);
     else if (picking) setPicking(false);
-    else if (floating?.kind === 'detail') closeDetail();
+    else if (floating?.kind === 'detail' || floating?.kind === 'base' || floating?.kind === 'day') closeDetail();
     else if (floating) closeForm();
   };
   useEffect(() => {
@@ -187,8 +205,16 @@ export function DesktopAppShell() {
   }
 
   const panelVisible = tab !== 'map';
-  const floatingOpen = detailOpen || floating?.kind === 'destination-form' || floating?.kind === 'home-form';
+  const floatingOpen =
+    detailOpen ||
+    baseOpen ||
+    floating?.kind === 'day' ||
+    floating?.kind === 'destination-form' ||
+    floating?.kind === 'home-form';
   const frame = exportFrameRect(stageSize, exportOptions.aspect, exportOptions.orientation);
+  const noPlaces = data.destinations.length === 0;
+  // no places yet: the map invites to the trip planner, unless the Trip panel beside it already does
+  const planCardVisible = noPlaces && tab !== 'trip' && !floating && !picking;
 
   // with an export frame showing, fit the trip inside it so the export
   // captures every pin; otherwise keep clear of the overlaid UI
@@ -199,7 +225,11 @@ export function DesktopAppShell() {
         right: stageSize.width - frame.x - frame.width + FRAME_FIT_MARGIN.side,
         bottom: stageSize.height - frame.y - frame.height + FRAME_FIT_MARGIN.bottom,
       }
-    : { ...FIT_PADDING, right: floatingOpen ? FLOATING_PANEL_CLEARANCE : FIT_PADDING.right };
+    : {
+        ...FIT_PADDING,
+        right: floatingOpen ? FLOATING_PANEL_CLEARANCE : FIT_PADDING.right,
+        bottom: noPlaces ? PLAN_CARD_CLEARANCE : FIT_PADDING.bottom,
+      };
   const fitKey = [
     points.map((p) => `${p.lat},${p.lng}`).join('|'),
     panelVisible,
@@ -214,9 +244,27 @@ export function DesktopAppShell() {
 
   function openDetail(id: string) {
     // a click elsewhere must not throw away unsaved form input
-    if (floating && floating.kind !== 'detail') return;
+    if (floating && floating.kind !== 'detail' && floating.kind !== 'base' && floating.kind !== 'day') return;
     setSelected(id);
     setFloating({ kind: 'detail' });
+  }
+
+  function openBase() {
+    if (floating && floating.kind !== 'detail' && floating.kind !== 'base' && floating.kind !== 'day') return;
+    setSelected(null);
+    setFloating({ kind: 'base' });
+  }
+
+  function openDay(day: number) {
+    if (floating && floating.kind !== 'detail' && floating.kind !== 'base' && floating.kind !== 'day') return;
+    setSelected(null);
+    setFloating({ kind: 'day', day });
+  }
+
+  /** a place's detail, or the base's for BASE_STOP_ID */
+  function openPlace(id: string) {
+    if (id === BASE_STOP_ID) openBase();
+    else openDetail(id);
   }
 
   function openAdd() {
@@ -226,11 +274,11 @@ export function DesktopAppShell() {
     setFloating({ kind: 'destination-form', id: null });
   }
 
-  function openHomeForm() {
+  function openHomeForm(fromBase = false) {
     setSelected(null);
     setPickedLocation(null);
     setPicking(false);
-    setFloating({ kind: 'home-form' });
+    setFloating({ kind: 'home-form', fromBase });
   }
 
   function openPlanner() {
@@ -247,7 +295,7 @@ export function DesktopAppShell() {
     if (picking) {
       setPickedLocation({ lat, lng });
       setPicking(false);
-    } else if (floating?.kind === 'detail') {
+    } else if (floating?.kind === 'detail' || floating?.kind === 'base' || floating?.kind === 'day') {
       closeDetail();
     } else if (!floating) {
       setSelected(null);
@@ -281,9 +329,16 @@ export function DesktopAppShell() {
             data={data}
             variant="desktop"
             selectedId={detailOpen ? selectedId : null}
+            baseSelected={baseOpen}
             onOpenDetail={openDetail}
+            onOpenBase={openBase}
             onAdd={openAdd}
-            addActions={canUseAi ? <AiSearchTrigger onError={(m) => showToast(m, 'error')} /> : null}
+            addActions={
+              canUseAi ? (
+                <AiSearchTrigger onError={(m) => showToast(m, 'error')} onSearchingChange={setAiSearching} />
+              ) : null
+            }
+            searching={aiSearching}
           />
         );
       case 'trip':
@@ -292,6 +347,8 @@ export function DesktopAppShell() {
             data={data}
             selectedId={detailOpen ? selectedId : null}
             onOpenDetail={openDetail}
+            onOpenBase={openBase}
+            onOpenDay={openDay}
             onOpenDates={() => setTripOverlay({ kind: 'dates' })}
             onAddToDay={(day) => setTripOverlay({ kind: 'add-to-day', day })}
             onSwap={(day, index) => setTripOverlay({ kind: 'swap', day, index })}
@@ -300,16 +357,16 @@ export function DesktopAppShell() {
             onClearTrip={() => setConfirming('clear-trip')}
           />
         );
+      case 'history':
+        return <HistoryScreen data={data} variant="desktop" onOpenPlace={openPlace} />;
       case 'settings':
         return (
           <SettingsScreen
-            data={data}
             variant="desktop"
             exportOptions={exportOptions}
             onExportOptionsChange={setExportOptions}
             exporting={exporting}
             onExport={handleExport}
-            onEditHome={openHomeForm}
             onReset={() => setConfirming('reset')}
           />
         );
@@ -337,6 +394,30 @@ export function DesktopAppShell() {
         />
       );
     }
+    if (floating.kind === 'day') {
+      return (
+        <DayScreen
+          key={`day-${floating.day}`}
+          data={data}
+          dayIndex={floating.day}
+          variant="desktop"
+          onBack={closeDetail}
+          onOpenPlace={openPlace}
+        />
+      );
+    }
+    if (floating.kind === 'base') {
+      if (!data.mainLocation) return null;
+      return (
+        <BaseDetailScreen
+          key="base"
+          home={data.mainLocation}
+          variant="desktop"
+          onBack={closeDetail}
+          onEdit={() => openHomeForm(true)}
+        />
+      );
+    }
     const formProps = {
       variant: 'desktop' as const,
       picking,
@@ -357,7 +438,7 @@ export function DesktopAppShell() {
           onSave={(home) => {
             setMainLocation(home);
             setPicking(false);
-            setFloating(null);
+            setFloating(floating.fromBase ? { kind: 'base' } : null);
             setPlannerSuspended(false);
             showToast(t('toast.saved'));
           }}
@@ -401,7 +482,7 @@ export function DesktopAppShell() {
           data={data}
           selectedDestinationId={detailOpen ? selectedId : null}
           onSelectDestination={openDetail}
-          onEditMainLocation={openHomeForm}
+          onEditMainLocation={openBase}
           onMapClick={handleMapClick}
           onSelectPlace={
             picking
@@ -419,7 +500,10 @@ export function DesktopAppShell() {
           attributionPosition="bottomleft"
         >
           <FitToPoints points={points} padding={fitPadding} fitKey={fitKey} delayMs={PANEL_SETTLE_MS} />
-          <KeepInView point={detailOpen && selected ? selected.location : null} padding={fitPadding} />
+          <KeepInView
+            point={detailOpen && selected ? selected.location : baseOpen ? (data.mainLocation?.location ?? null) : null}
+            padding={fitPadding}
+          />
         </MapView>
 
         {frame && (
@@ -451,6 +535,15 @@ export function DesktopAppShell() {
               {t('form.cancel')}
             </button>
           </div>
+        )}
+
+        {planCardVisible && (
+          <PlanTripCard
+            className="vm-desktop-plan-card"
+            home={data.mainLocation}
+            onOpenPlanner={openPlanner}
+            onAdd={openAdd}
+          />
         )}
 
         {renderFloating()}
@@ -509,7 +602,7 @@ export function DesktopAppShell() {
               setPlannerOpen(false);
               setFloating(null);
               selectTab('trip');
-              showToast(t('trip.wizSaved', { n: planned.places.length }));
+              showToast(planned.places.length > 0 ? t('trip.wizSaved', { n: planned.places.length }) : t('trip.wizSavedBase'));
             }}
           />
         </div>
@@ -548,7 +641,7 @@ export function DesktopAppShell() {
         <ConfirmDialog
           className="vm-desktop-dialog-backdrop"
           title={t('data.confirmResetTitle')}
-          body={[t('data.confirmReset'), cloudSync && t('data.confirmResetSynced')].filter(Boolean).join(' ')}
+          body={[t('data.confirmReset'), signedIn && t('data.confirmResetSynced')].filter(Boolean).join(' ')}
           confirmLabel={t('data.confirmResetAction')}
           onCancel={() => setConfirming(null)}
           onConfirm={() => {

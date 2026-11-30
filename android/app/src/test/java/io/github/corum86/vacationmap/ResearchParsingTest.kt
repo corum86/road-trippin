@@ -1,5 +1,6 @@
 package io.github.corum86.vacationmap
 
+import io.github.corum86.vacationmap.logic.Interest
 import io.github.corum86.vacationmap.net.RawThing
 import io.github.corum86.vacationmap.net.englishWikipediaTitle
 import io.github.corum86.vacationmap.net.parseThings
@@ -28,6 +29,23 @@ class ResearchParsingTest {
             ),
             things,
         )
+    }
+
+    @Test
+    fun keepsOnlyTheInterestsThatWereAskedFor() {
+        val answer = """{"things":[
+          {"name":"Aqualand","text":"Slides and a lazy river.","fits":["family","Food ","shopping"],"url":"","wiki":""},
+          {"name":"Old Fortress","text":"Venetian walls.","fits":[],"url":"","wiki":""},
+          {"name":"Taverna Tripa","text":"Set menu in a cellar.","fits":"food","url":"","wiki":""}
+        ]}"""
+        // in the order they were asked, whatever order the model gave them in
+        val asked = listOf(Interest.Food, Interest.Family)
+        assertEquals(
+            listOf(listOf(Interest.Food, Interest.Family), emptyList(), emptyList()),
+            parseThings(answer, asked).map { it.fits },
+        )
+        // nothing was asked for: nothing is tagged
+        assertEquals(listOf(emptyList<Interest>(), emptyList(), emptyList()), parseThings(answer).map { it.fits })
     }
 
     @Test

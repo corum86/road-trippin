@@ -1,5 +1,6 @@
 package io.github.corum86.vacationmap.data
 
+import io.github.corum86.vacationmap.logic.BASE_STOP_ID
 import io.github.corum86.vacationmap.logic.Plan
 import io.github.corum86.vacationmap.logic.StopRef
 import io.github.corum86.vacationmap.logic.clampTripEnd
@@ -14,6 +15,7 @@ import io.github.corum86.vacationmap.logic.todayIso
 import io.github.corum86.vacationmap.logic.togglePlanDay
 import io.github.corum86.vacationmap.logic.tripDayCount
 import io.github.corum86.vacationmap.model.AppJson
+import io.github.corum86.vacationmap.model.AttractionVisit
 import io.github.corum86.vacationmap.model.CURRENT_DATA_VERSION
 import io.github.corum86.vacationmap.model.Destination
 import io.github.corum86.vacationmap.model.DestinationDraft
@@ -124,9 +126,18 @@ class MapDataStore(
         // every cached route starts at the home base, so moving it voids them all
         val moved = current.mainLocation?.location != location.location
         current.copy(
-            mainLocation = location,
+            // the form edits what the base is, not what was done there
+            mainLocation = location.copy(
+                attractionVisits = location.attractionVisits ?: current.mainLocation?.attractionVisits,
+            ),
             destinations = if (moved) current.destinations.map { it.copy(routeInfo = null) } else current.destinations,
         )
+    }
+
+    /** Change the home base where it stands (its things to do, say); nothing without one. */
+    fun updateMainLocation(change: (MainLocation) -> MainLocation) = updateData { current ->
+        val home = current.mainLocation ?: return@updateData current
+        current.copy(mainLocation = change(home).copy(location = home.location))
     }
 
     /** Save a new place; returns its id. */
@@ -199,6 +210,24 @@ class MapDataStore(
 
     fun updateVisit(id: String, change: (VisitLog) -> VisitLog) =
         mapDestination(id) { it.copy(visit = change(it.visit ?: VisitLog())) }
+
+    /**
+     * Tick, rate or review one thing to do of a place, or of the home base
+     * (`BASE_STOP_ID`). A record left with nothing in it is dropped, as the
+     * web app drops it.
+     */
+    fun updateAttractionVisit(placeId: String, attraction: String, change: (AttractionVisit) -> AttractionVisit) {
+        fun apply(visits: Map<String, AttractionVisit>?): Map<String, AttractionVisit>? {
+            val next = change(visits?.get(attraction) ?: AttractionVisit()).let { it.copy(note = it.note?.takeIf { n -> n.isNotBlank() }) }
+            val all = (visits.orEmpty() - attraction) + (if (next == AttractionVisit()) emptyMap() else mapOf(attraction to next))
+            return all.ifEmpty { null }
+        }
+        if (placeId == BASE_STOP_ID) {
+            updateMainLocation { it.copy(attractionVisits = apply(it.attractionVisits)) }
+        } else {
+            mapDestination(placeId) { it.copy(attractionVisits = apply(it.attractionVisits)) }
+        }
+    }
 
     fun setTripName(name: String) = updateTrip { it.copy(name = name) }
 
@@ -301,7 +330,7 @@ class MapDataStore(
         _state.update { it.copy(data = data, selectedDestinationId = null, loadError = null) }
     }
 
-    /** Replace this device's data with the copy another device saved to the cloud. */
+    /** Replace this device's data with the account's copy from the cloud (or with nothing, on signing out). */
     fun adoptRemote(data: VacationMapData) = _state.update { state ->
         state.copy(
             data = data,
@@ -314,15 +343,10 @@ class MapDataStore(
     /** Delete everything: the places, the trip and the home base. */
     fun clearAllData() = _state.update { state ->
         if (state.data == null) return@update state
-        state.copy(
-            data = VacationMapData(
-                version = CURRENT_DATA_VERSION,
-                mainLocation = null,
-                destinations = emptyList(),
-                trip = emptyTrip(),
-            ),
-            selectedDestinationId = null,
-            loadError = null,
-        )
+        state.copy(data = emptyVacationMapData(), selectedDestinationId = null, loadError = null)
     }
 }
+
+/** A map with nothing on it: no home base, no places, no trip. */
+fun emptyVacationMapData(): VacationMapData =
+    VacationMapData(version = CURRENT_DATA_VERSION, mainLocation = null, destinations = emptyList(), trip = emptyTrip())

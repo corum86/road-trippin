@@ -45,8 +45,10 @@ import io.github.corum86.vacationmap.net.AiFinding
 import io.github.corum86.vacationmap.net.DestinationAiResult
 import io.github.corum86.vacationmap.ui.components.ButtonTone
 import io.github.corum86.vacationmap.ui.components.CircleIconButton
+import io.github.corum86.vacationmap.ui.components.BaseChip
 import io.github.corum86.vacationmap.ui.components.GroundedChip
 import io.github.corum86.vacationmap.ui.components.Icon
+import io.github.corum86.vacationmap.ui.components.InterestTags
 import io.github.corum86.vacationmap.ui.components.PhotoImage
 import io.github.corum86.vacationmap.ui.components.Spinner
 import io.github.corum86.vacationmap.ui.components.StripedBox
@@ -129,7 +131,12 @@ fun AiResearchScreen(results: List<DestinationAiResult>, onClose: () -> Unit) {
                         color = VmColors.Accent2,
                     )
                     VmText(step.destinationName, size = 22.sp, weight = FontWeight.Bold, lineHeight = 1.25.em)
-                    if (step.grounded) GroundedChip()
+                    if (step.base || step.grounded) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (step.base) BaseChip()
+                            if (step.grounded) GroundedChip()
+                        }
+                    }
                 }
                 CircleIconButton("close", t("detail.close"), onClose, size = 44.dp, iconSize = 24.dp)
             }
@@ -150,8 +157,13 @@ fun AiResearchScreen(results: List<DestinationAiResult>, onClose: () -> Unit) {
                     FindingCard(
                         finding = finding,
                         added = added[finding.id] == true,
+                        toBase = step.base,
                         onAdd = {
-                            store.updateDestination(step.destinationId) { it.withFinding(finding) }
+                            if (step.base) {
+                                store.updateMainLocation { it.withFinding(finding) }
+                            } else {
+                                store.updateDestination(step.destinationId) { it.withFinding(finding) }
+                            }
                             added[finding.id] = true
                         },
                         onOpenLink = { url ->
@@ -182,7 +194,13 @@ fun AiResearchScreen(results: List<DestinationAiResult>, onClose: () -> Unit) {
 }
 
 @Composable
-private fun FindingCard(finding: AiFinding, added: Boolean, onAdd: () -> Unit, onOpenLink: (String) -> Unit) {
+private fun FindingCard(
+    finding: AiFinding,
+    added: Boolean,
+    toBase: Boolean,
+    onAdd: () -> Unit,
+    onOpenLink: (String) -> Unit,
+) {
     val t = LocalTranslator.current
     val shape = RoundedCornerShape(18.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(VmColors.Surface).border(1.dp, VmColors.Border, shape)) {
@@ -196,6 +214,7 @@ private fun FindingCard(finding: AiFinding, added: Boolean, onAdd: () -> Unit, o
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (finding.name.isNotEmpty()) VmText(finding.name, size = 15.sp, weight = FontWeight.Bold, lineHeight = 1.3.em)
+            InterestTags(finding.fits)
             if (finding.text.isNotEmpty()) VmText(finding.text, size = 13.sp, color = VmColors.TextMuted, lineHeight = 1.45.em)
             finding.link?.let { link ->
                 Row(
@@ -215,7 +234,9 @@ private fun FindingCard(finding: AiFinding, added: Boolean, onAdd: () -> Unit, o
                 VmButton(
                     if (added) t("stepper.added") else t("stepper.add"),
                     onAdd,
-                    Modifier.semantics { contentDescription = t("stepper.addFinding", "name" to name) },
+                    Modifier.semantics {
+                        contentDescription = t(if (toBase) "stepper.addToBase" else "stepper.addFinding", "name" to name)
+                    },
                     height = 40.dp,
                     enabled = !added,
                 )

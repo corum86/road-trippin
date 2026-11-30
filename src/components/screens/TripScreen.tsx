@@ -20,14 +20,18 @@ import { useMapDataStore } from '../../store/mapDataStore';
 import type { Destination, MainLocation, VacationMapData } from '../../types/models';
 import { useI18n, type TranslateFn } from '../../i18n/context';
 import { formatDayLabel } from '../../services/dates';
-import { daysByDestination, tripDayDate, visiblePlan, type StopRef } from '../../services/tripPlan';
-import { shortPlaceName } from '../../services/placeNames';
+import { BASE_STOP_ID, daysByDestination, tripDayDate, visiblePlan, type StopRef } from '../../services/tripPlan';
 import { Icon } from '../ui/Icon';
-import { dayCountLabel, routeText, tripSummary } from './destinationHelpers';
+import { PhotoThumb } from '../ui/PhotoThumb';
+import { allPhotos, dayCountLabel, routeText, tripSummary } from './destinationHelpers';
+import { PlanTripCard } from './PlanTripCard';
 
 interface TripScreenProps {
   data: VacationMapData;
   onOpenDetail: (id: string) => void;
+  onOpenBase: () => void;
+  /** a day's things to do, to tick off */
+  onOpenDay: (dayIndex: number) => void;
   onOpenDates: () => void;
   onAddToDay: (dayIndex: number) => void;
   onSwap: (dayIndex: number, index: number) => void;
@@ -60,6 +64,8 @@ const pickDropTarget: CollisionDetection = (args) => {
 export function TripScreen({
   data,
   onOpenDetail,
+  onOpenBase,
+  onOpenDay,
   onOpenDates,
   onAddToDay,
   onSwap,
@@ -88,9 +94,12 @@ export function TripScreen({
 
   const { trip, mainLocation: home } = data;
   const byId = new Map(data.destinations.map((d) => [d.id, d]));
+  // a day at the base shows as a stop of its own, drawn like a place
+  if (home) byId.set(BASE_STOP_ID, baseAsStop(home));
   const days = visiblePlan(trip).map((ids) =>
     ids.map((id) => byId.get(id)).filter((d): d is Destination => !!d),
   );
+  const openStop = (id: string) => (id === BASE_STOP_ID ? onOpenBase() : onOpenDetail(id));
   const daysOf = daysByDestination(trip);
   const unscheduled = data.destinations.filter((d) => !daysOf.has(d.id));
   const { dayCount, total, visited, dateRange } = tripSummary(data, lang);
@@ -209,19 +218,7 @@ export function TripScreen({
             <div className="vm-progress-fill" style={{ width: `${total ? (visited / total) * 100 : 0}%` }} />
           </div>
 
-          {noPlaces && (
-            <div className="vm-trip-empty-card">
-              <Icon name="auto_awesome" size={28} className="vm-text-teal" />
-              <h2 className="vm-trip-empty-title">
-                {home ? t('trip.planEmptyTitle', { home: shortPlaceName(home.name) }) : t('trip.planEmptyTitleNoHome')}
-              </h2>
-              <p className="vm-trip-empty-body">{t('trip.planEmptyBody')}</p>
-              <button type="button" className="vm-btn vm-btn-primary" onClick={onOpenPlanner}>
-                <Icon name="travel_explore" size={20} />
-                {t('trip.startPlanner')}
-              </button>
-            </div>
-          )}
+          {noPlaces && <PlanTripCard home={home} onOpenPlanner={onOpenPlanner} />}
 
           {noDates && !noPlaces && (
             <div className="vm-trip-empty-card">
@@ -249,7 +246,8 @@ export function TripScreen({
                 selectedId={selectedId ?? null}
                 t={t}
                 onAdd={() => onAddToDay(day)}
-                onOpenDetail={onOpenDetail}
+                onOpenDay={() => onOpenDay(day)}
+                onOpenDetail={openStop}
                 onSwap={(index) => onSwap(day, index)}
                 onRemove={(ref) => moveStop(ref, null)}
               />
@@ -292,6 +290,20 @@ export function TripScreen({
       </div>
     </DndContext>
   );
+}
+
+/** The home base as a day's stop: drawn with the places, never visited or swapped. */
+function baseAsStop(home: MainLocation): Destination {
+  return {
+    id: BASE_STOP_ID,
+    name: home.name,
+    location: home.location,
+    attractions: home.attractions ?? [],
+    photos: home.photos ?? [],
+    links: [],
+    status: 'planned',
+    favorite: false,
+  };
 }
 
 function sameZone(a: DropZone | null, b: DropZone | null): boolean {
@@ -346,6 +358,7 @@ interface DayRowProps {
   selectedId: string | null;
   t: TranslateFn;
   onAdd: () => void;
+  onOpenDay: () => void;
   onOpenDetail: (id: string) => void;
   onSwap: (index: number) => void;
   onRemove: (ref: StopRef) => void;
@@ -362,13 +375,16 @@ function DayRow({
   selectedId,
   t,
   onAdd,
+  onOpenDay,
   onOpenDetail,
   onSwap,
   onRemove,
 }: DayRowProps) {
   const { setNodeRef } = useDroppable({ id: dayDropId(day), data: { day, count: stops.length } });
   const count = stops.length;
-  const allVisited = count > 0 && stops.every((s) => s.status === 'visited');
+  // the base is never "visited": a day there alone counts as done once its places are
+  const places = stops.filter((s) => s.id !== BASE_STOP_ID);
+  const allVisited = places.length > 0 && places.every((s) => s.status === 'visited');
   const circleClass = allVisited ? ' vm-day-circle-done' : count > 0 ? ' vm-day-circle-stops' : '';
 
   return (
@@ -382,7 +398,16 @@ function DayRow({
       </div>
       <div className="vm-day-body">
         <div className="vm-day-header">
-          <span className="vm-day-date">{dateLabel}</span>
+          <button
+            type="button"
+            className="vm-day-date vm-day-open"
+            aria-label={t('trip.openDay', { n: day + 1 })}
+            title={t('trip.openDay', { n: day + 1 })}
+            onClick={onOpenDay}
+          >
+            {dateLabel}
+            <Icon name="checklist" size={18} className="vm-text-teal" />
+          </button>
           {count > 0 && (
             <span className="vm-meta">{count === 1 ? t('trip.oneStop') : t('trip.nStops', { n: count })}</span>
           )}
@@ -398,8 +423,10 @@ function DayRow({
         </div>
         <div className="vm-day-stops">
           {stops.map((stop, index) => {
-            // a later visit of a place already planned for an earlier day
-            const earlier = (daysOf.get(stop.id) ?? []).filter((d) => d < day);
+            // a later visit of a place already planned for an earlier day (not
+            // the base: a stay there is no revisit)
+            const earlier =
+              stop.id === BASE_STOP_ID ? [] : (daysOf.get(stop.id) ?? []).filter((d) => d < day);
             return (
               <StopCard
                 key={`${stop.id}-${index}`}
@@ -501,6 +528,7 @@ function StopCard({
       }}
     >
       <StopCardContent dest={dest} home={home} revisitOf={revisitOf} t={t} />
+      {dest.id !== BASE_STOP_ID && (
       <button
         type="button"
         className="vm-stop-action vm-stop-swap"
@@ -514,6 +542,7 @@ function StopCard({
       >
         <Icon name="swap_horiz" size={20} />
       </button>
+      )}
       <button
         type="button"
         className="vm-stop-action vm-stop-remove"
@@ -543,15 +572,18 @@ function StopCardContent({
   t: TranslateFn;
 }) {
   const visited = dest.status === 'visited';
+  const base = dest.id === BASE_STOP_ID;
   return (
     <>
       <Icon name="drag_indicator" size={20} className="vm-drag-handle" />
-      <Icon
-        name={visited ? 'check' : 'location_on'}
-        size={20}
-        filled
-        className={visited ? 'vm-text-teal' : 'vm-text-coral'}
-      />
+      <span className="vm-stop-thumb-wrap">
+        <PhotoThumb photo={allPhotos(dest)[0]} className="vm-stop-thumb" placeholderIcon={base ? 'home' : 'landscape'} />
+        {(base || visited) && (
+          <span className={`vm-stop-thumb-badge${base ? ' vm-stop-thumb-badge-base' : ''}`}>
+            <Icon name={base ? 'home' : 'check'} size={12} />
+          </span>
+        )}
+      </span>
       <span className="vm-stop-text">
         <span className="vm-stop-name">{dest.name}</span>
         <span className="vm-stop-meta">
@@ -561,7 +593,7 @@ function StopCardContent({
               {t('trip.revisitOf', { n: revisitOf + 1 })}
             </span>
           )}
-          <span className="vm-meta vm-stop-route">{routeText(dest, home, t)}</span>
+          <span className="vm-meta vm-stop-route">{base ? t('trip.baseStop') : routeText(dest, home, t)}</span>
         </span>
       </span>
     </>

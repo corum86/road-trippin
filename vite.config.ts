@@ -1,19 +1,24 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { defineConfig, loadEnv, type Connect, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import * as authApi from './api/auth.ts'
 import * as dataApi from './api/data.ts'
 
+type ApiHandlers = Record<string, ((request: Request) => Promise<Response>) | undefined>
+
 /**
- * Serves /api/data from the Vercel Function in api/ during `vite` and
- * `vite preview`, so the app reaches MongoDB locally without `vercel dev`.
+ * Serves /api/auth and /api/data from the Vercel Functions in api/ during
+ * `vite` and `vite preview`, so the app reaches MongoDB locally without
+ * `vercel dev`.
  */
 function vercelApi(): Plugin {
-  const handlers: Record<string, ((request: Request) => Promise<Response>) | undefined> = dataApi
+  const routes: Record<string, ApiHandlers> = { '/api/auth': authApi, '/api/data': dataApi }
 
-  // MONGODB_URI comes from the environment, a .env file, or the file Atlas
-  // generated (lowest priority). No VITE_ prefix: it never reaches the browser.
-  function loadMongoEnv(mode: string) {
-    Object.assign(process.env, loadEnv(mode, process.cwd(), 'MONGODB_'))
+  // MONGODB_URI (and GOOGLE_CLIENT_ID) come from the environment, a .env file,
+  // or the file Atlas generated (lowest priority). No VITE_ prefix: they never
+  // reach the browser.
+  function loadApiEnv(mode: string) {
+    Object.assign(process.env, loadEnv(mode, process.cwd(), ['MONGODB_', 'GOOGLE_']))
     try {
       process.loadEnvFile('atlas-credentials.env')
     } catch {
@@ -21,7 +26,7 @@ function vercelApi(): Plugin {
     }
   }
 
-  async function handle(req: IncomingMessage, res: ServerResponse) {
+  async function handle(handlers: ApiHandlers, req: IncomingMessage, res: ServerResponse) {
     const handler = handlers[req.method ?? '']
     if (!handler) {
       res.statusCode = 405
@@ -48,19 +53,22 @@ function vercelApi(): Plugin {
     res.end(Buffer.from(await response.arrayBuffer()))
   }
 
-  const middleware: Connect.NextHandleFunction = (req, res, next) => {
-    handle(req, res).catch(next)
+  function mount(middlewares: Connect.Server, mode: string) {
+    loadApiEnv(mode)
+    for (const [path, handlers] of Object.entries(routes)) {
+      middlewares.use(path, (req, res, next) => {
+        handle(handlers, req, res).catch(next)
+      })
+    }
   }
 
   return {
     name: 'vercel-api',
     configureServer(server) {
-      loadMongoEnv(server.config.mode)
-      server.middlewares.use('/api/data', middleware)
+      mount(server.middlewares, server.config.mode)
     },
     configurePreviewServer(server) {
-      loadMongoEnv(server.config.mode)
-      server.middlewares.use('/api/data', middleware)
+      mount(server.middlewares, server.config.mode)
     },
   }
 }
@@ -68,6 +76,10 @@ function vercelApi(): Plugin {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), vercelApi()],
+  // These keys reach the browser like the VITE_ variables do: the app calls
+  // Firecrawl, Groq, OpenRouter and Google Places from there (see
+  // src/services/firecrawlService.ts, fallbackModels.ts and placesPhotoService.ts)
+  envPrefix: ['VITE_', 'FIRECRAWL_', 'GROQ_', 'OPENROUTER_', 'PLACES_'],
   server: {
     host: true,
     port: 5173,

@@ -68,6 +68,7 @@ import io.github.corum86.vacationmap.model.TravelStyle
 import io.github.corum86.vacationmap.net.DestinationAiResult
 import io.github.corum86.vacationmap.ui.components.GroundedChip
 import io.github.corum86.vacationmap.ui.components.Icon
+import io.github.corum86.vacationmap.ui.components.InterestTags
 import io.github.corum86.vacationmap.ui.components.PhotoImage
 import io.github.corum86.vacationmap.ui.components.SectionLabel
 import io.github.corum86.vacationmap.ui.components.Spinner
@@ -698,6 +699,7 @@ internal fun ReviewStep(
                         if (finding.name.isNotEmpty()) {
                             VmText(finding.name, size = 15.sp, weight = FontWeight.Bold, color = textColor, lineHeight = 1.3.em)
                         }
+                        InterestTags(finding.fits)
                         if (finding.text.isNotEmpty()) VmText(finding.text, size = 13.sp, color = textColor, lineHeight = 1.45.em)
                     }
                 }

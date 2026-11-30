@@ -50,6 +50,7 @@ import io.github.corum86.vacationmap.i18n.LocalTranslator
 import io.github.corum86.vacationmap.logic.DateRangeSelection
 import io.github.corum86.vacationmap.logic.PlanItem
 import io.github.corum86.vacationmap.logic.RankingPreferences
+import io.github.corum86.vacationmap.logic.ResearchFocus
 import io.github.corum86.vacationmap.logic.addDays
 import io.github.corum86.vacationmap.logic.diffDays
 import io.github.corum86.vacationmap.logic.formatMonthYear
@@ -59,6 +60,7 @@ import io.github.corum86.vacationmap.logic.planDays
 import io.github.corum86.vacationmap.logic.rangeEndOf
 import io.github.corum86.vacationmap.logic.rankSuggestions
 import io.github.corum86.vacationmap.logic.recommendedPlaceCount
+import io.github.corum86.vacationmap.logic.researchFocus
 import io.github.corum86.vacationmap.logic.shortPlaceName
 import io.github.corum86.vacationmap.logic.todayIso
 import io.github.corum86.vacationmap.model.MainLocation
@@ -185,6 +187,16 @@ fun TripWizard(
     val researchAllDone = selectedPlaces.isNotEmpty() && selectedPlaces.all { research[it.id] is ResearchState.Done }
 
     // ---- research queue: one Gemini call at a time, spaced out
+    // research is tailored to the answers and the month of the trip
+    val focus = researchFocus(
+        answers.group?.let {
+            TripPreferences(ferry = answers.ferry, group = it, styles = answers.styles, budget = answers.budget, mustHaves = answers.mustHaves)
+        },
+        answers.start,
+    )
+    val currentFocus by rememberUpdatedState(focus)
+    // per place: the focus its findings were researched for
+    val researchedFor = remember { HashMap<String, ResearchFocus>() }
     val currentSelectedPlaces by rememberUpdatedState(selectedPlaces)
     LaunchedEffect(Unit) {
         var lastResearchAt = 0L
@@ -197,10 +209,12 @@ fun TripWizard(
             research[next.id] = ResearchState.Loading
             lastResearchAt = System.currentTimeMillis()
             try {
-                val result = services.gemini.fetchAiFindingsForDestination(suggestionAsDestination(next), currentLanguage.code)
+                val askedFor = currentFocus
+                val result = services.gemini.fetchAiFindingsForDestination(suggestionAsDestination(next), currentLanguage.code, askedFor)
                 if (result.error != null) {
                     research[next.id] = ResearchState.Error(result.error)
                 } else {
+                    researchedFor[next.id] = askedFor
                     research[next.id] = ResearchState.Done(result)
                     if (next.id !in picks) picks[next.id] = defaultPicks(result)
                 }
@@ -214,11 +228,18 @@ fun TripWizard(
         }
     }
 
-    /** Queue the picked places that haven't been researched yet (failed ones get another go). */
+    /**
+     * Queue the picked places that haven't been researched yet (failed ones
+     * get another go), and those researched before the answers changed: their
+     * findings were chosen for other interests.
+     */
     fun queueResearch() {
         for (place in selectedPlaces) {
             val state = research[place.id]
-            if (state !is ResearchState.Done && state != ResearchState.Loading) research[place.id] = ResearchState.Queued
+            val stale = state is ResearchState.Done && researchedFor[place.id] != focus
+            // the ticks belong to the old findings
+            if (stale) picks.remove(place.id)
+            if ((state !is ResearchState.Done || stale) && state != ResearchState.Loading) research[place.id] = ResearchState.Queued
         }
     }
 

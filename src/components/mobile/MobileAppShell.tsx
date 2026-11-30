@@ -14,11 +14,14 @@ import { PlacesScreen } from '../screens/PlacesScreen';
 import { TripScreen } from '../screens/TripScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { DestinationDetailScreen } from '../screens/DestinationDetailScreen';
+import { BaseDetailScreen } from '../screens/BaseDetailScreen';
+import { DayScreen } from '../screens/DayScreen';
+import { HistoryScreen } from '../screens/HistoryScreen';
 import { LocationFormScreen } from '../screens/LocationFormScreen';
 import { PickOnMapScreen } from './PickOnMapScreen';
 import { TripDatesPicker } from '../screens/TripDatesPicker';
 import { AddToDaySheet } from '../screens/AddToDaySheet';
-import { unscheduledDestinations } from '../../services/tripPlan';
+import { BASE_STOP_ID, unscheduledDestinations } from '../../services/tripPlan';
 import { SwapSheet } from '../screens/SwapSheet';
 import { ReplanSheet } from '../screens/ReplanSheet';
 import { TripWizard } from '../wizard/TripWizard';
@@ -33,10 +36,13 @@ import { useToast } from '../ui/useToast';
 import '../screens/screens.css';
 import './MobileAppShell.css';
 
-type Tab = 'map' | 'places' | 'trip' | 'settings';
+type Tab = 'map' | 'places' | 'trip' | 'history' | 'settings';
 
 type Layer =
   | { kind: 'detail'; id: string }
+  | { kind: 'base' }
+  /** one trip day's things to do */
+  | { kind: 'day'; day: number }
   | { kind: 'destination-form'; id: string | null }
   | { kind: 'home-form' }
   | { kind: 'pick' }
@@ -67,6 +73,7 @@ const TABS: Array<{ id: Tab; icon: string; labelKey: TranslationKey }> = [
   { id: 'map', icon: 'map', labelKey: 'tabs.map' },
   { id: 'places', icon: 'pin_drop', labelKey: 'tabs.places' },
   { id: 'trip', icon: 'luggage', labelKey: 'tabs.trip' },
+  { id: 'history', icon: 'history', labelKey: 'tabs.history' },
   { id: 'settings', icon: 'settings', labelKey: 'tabs.settings' },
 ];
 
@@ -85,10 +92,11 @@ export function MobileAppShell() {
   const applyPlannedTrip = useMapDataStore((s) => s.applyPlannedTrip);
   const clearTrip = useMapDataStore((s) => s.clearTrip);
   const clearAllData = useMapDataStore((s) => s.clearAllData);
-  const cloudSync = useCloudSyncStore((s) => s.status !== 'unavailable');
+  const signedIn = useCloudSyncStore((s) => s.user !== null);
 
   const [tab, setTab] = useState<Tab>('map');
   const [displayMode, setDisplayMode] = useState<RouteDisplayMode>('arrows');
+  const [aiSearching, setAiSearching] = useState(false);
   const [pickedLocation, setPickedLocation] = useState<PickedLocation | null>(null);
   const [exportOptions, setExportOptions] = useState<ExportOptions>({
     aspect: '16:9',
@@ -136,6 +144,9 @@ export function MobileAppShell() {
     push({ kind: 'detail', id });
   };
 
+  /** a place's detail, or the base's for BASE_STOP_ID */
+  const openPlace = (id: string) => (id === BASE_STOP_ID ? push({ kind: 'base' }) : openDetail(id));
+
   const openAdd = () => {
     setPickedLocation(null);
     push({ kind: 'destination-form', id: null });
@@ -177,6 +188,30 @@ export function MobileAppShell() {
           />
         );
       }
+      case 'base':
+        // gone if another device cleared the map meanwhile
+        if (!data.mainLocation) return null;
+        return (
+          <BaseDetailScreen
+            home={data.mainLocation}
+            variant="mobile"
+            onBack={() => back()}
+            onEdit={() => {
+              setPickedLocation(null);
+              push({ kind: 'home-form' });
+            }}
+          />
+        );
+      case 'day':
+        return (
+          <DayScreen
+            data={data}
+            dayIndex={layer.day}
+            variant="mobile"
+            onBack={() => back()}
+            onOpenPlace={openPlace}
+          />
+        );
       case 'destination-form': {
         const initial = layer.id ? (data.destinations.find((d) => d.id === layer.id) ?? null) : null;
         return (
@@ -279,7 +314,7 @@ export function MobileAppShell() {
               applyPlannedTrip(planned);
               back();
               setTab('trip');
-              showToast(t('trip.wizSaved', { n: planned.places.length }));
+              showToast(planned.places.length > 0 ? t('trip.wizSaved', { n: planned.places.length }) : t('trip.wizSavedBase'));
             }}
           />
         );
@@ -319,7 +354,7 @@ export function MobileAppShell() {
         return (
           <ConfirmDialog
             title={t('data.confirmResetTitle')}
-            body={[t('data.confirmReset'), cloudSync && t('data.confirmResetSynced')].filter(Boolean).join(' ')}
+            body={[t('data.confirmReset'), signedIn && t('data.confirmResetSynced')].filter(Boolean).join(' ')}
             confirmLabel={t('data.confirmResetAction')}
             onCancel={() => back()}
             onConfirm={() => {
@@ -348,6 +383,7 @@ export function MobileAppShell() {
             onDisplayModeChange={setDisplayMode}
             onOpenDetail={openDetail}
             onAdd={openAdd}
+            onOpenPlanner={openPlanner}
           />
         )}
         {tab === 'places' && (
@@ -355,21 +391,26 @@ export function MobileAppShell() {
             data={data}
             variant="mobile"
             onOpenDetail={openDetail}
+            onOpenBase={() => push({ kind: 'base' })}
             onAdd={openAdd}
             addActions={
               canUseAi ? (
                 <AiSearchTrigger
                   onError={(m) => showToast(m, 'error')}
                   onResults={(results) => push({ kind: 'ai-research', results })}
+                  onSearchingChange={setAiSearching}
                 />
               ) : null
             }
+            searching={aiSearching}
           />
         )}
         {tab === 'trip' && (
           <TripScreen
             data={data}
             onOpenDetail={openDetail}
+            onOpenBase={() => push({ kind: 'base' })}
+            onOpenDay={(day) => push({ kind: 'day', day })}
             onOpenDates={() => push({ kind: 'trip-dates' })}
             onAddToDay={(day) => push({ kind: 'add-to-day', day })}
             onSwap={(day, index) => push({ kind: 'swap', day, index })}
@@ -378,18 +419,14 @@ export function MobileAppShell() {
             onClearTrip={() => push({ kind: 'confirm-clear-trip' })}
           />
         )}
+        {tab === 'history' && <HistoryScreen data={data} variant="mobile" onOpenPlace={openPlace} />}
         {tab === 'settings' && (
           <SettingsScreen
-            data={data}
             variant="mobile"
             exportOptions={exportOptions}
             onExportOptionsChange={setExportOptions}
             exporting={!!exportJob}
             onExport={() => setExportJob(exportOptions)}
-            onEditHome={() => {
-              setPickedLocation(null);
-              push({ kind: 'home-form' });
-            }}
             onReset={() => push({ kind: 'confirm-reset' })}
           />
         )}

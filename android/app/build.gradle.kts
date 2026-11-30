@@ -23,7 +23,7 @@ val geminiApiKey: String =
         ?: readProperties("../.env").getProperty("VITE_GEMINI_API_KEY")?.let(::unquoted)
         ?: ""
 
-// Where /api/data lives: the deployed web app (see api/data.ts in the repo root).
+// Where /api/auth and /api/data live: the deployed web app (see api/ in the repo root).
 val cloudApiBaseUrl: String =
     (findProperty("vacationmap.apiBaseUrl") as String?) ?: "https://road-trippin-six.vercel.app"
 
@@ -111,6 +111,10 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.exifinterface)
+    // "Continue with Google": the system's account picker hands over a Google ID token
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services)
+    implementation(libs.google.identity.googleid)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

@@ -1,22 +1,19 @@
-import type { VacationMapData } from '../../types/models';
 import type { AspectRatioId, ExportOptions, MapOrientation } from '../../types/display';
 import { useI18n } from '../../i18n/context';
 import type { Lang, TranslationKey } from '../../i18n/translations';
 import { exportAspectLabel } from '../../services/exportFrame';
 import { useCloudSyncStore } from '../../store/cloudSync';
-import { CloudSyncControls } from '../controls/CloudSyncControls';
+import { AccountControls } from '../controls/AccountControls';
 import { DataImportExportControls } from '../controls/DataImportExportControls';
 import { Icon } from '../ui/Icon';
 import { SectionLabel } from '../ui/SectionLabel';
 
 interface SettingsScreenProps {
-  data: VacationMapData;
   variant: 'mobile' | 'desktop';
   exportOptions: ExportOptions;
   onExportOptionsChange: (options: ExportOptions) => void;
   exporting: boolean;
   onExport: () => void;
-  onEditHome: () => void;
   onReset: () => void;
 }
 
@@ -29,18 +26,16 @@ const LANGUAGES: Array<{ id: Lang; labelKey: TranslationKey }> = [
 ];
 
 export function SettingsScreen({
-  data,
   variant,
   exportOptions,
   onExportOptionsChange,
   exporting,
   onExport,
-  onEditHome,
   onReset,
 }: SettingsScreenProps) {
   const { t, lang, setLang } = useI18n();
-  const cloudSync = useCloudSyncStore((s) => s.status !== 'unavailable');
-  const home = data.mainLocation;
+  const accounts = useCloudSyncStore((s) => s.status !== 'unavailable');
+  const signedIn = useCloudSyncStore((s) => s.user !== null);
   const isDesktop = variant === 'desktop';
   const { aspect, orientation, quality } = exportOptions;
   // orientation only matters for non-square fixed ratios
@@ -67,26 +62,13 @@ export function SettingsScreen({
       <div className="vm-scroll vm-settings">
         <h1 className="vm-screen-title vm-settings-title">{t('tabs.settings')}</h1>
 
-        <section className="vm-settings-section">
-          <SectionLabel>{t('form.homeBase')}</SectionLabel>
-          <button type="button" className="vm-card vm-home-card" onClick={onEditHome}>
-            <span className="vm-home-badge">★</span>
-            {home ? (
-              <span className="vm-home-text">
-                <span className="vm-home-name">{home.name}</span>
-                <span className="vm-mono vm-meta">
-                  {home.location.lat.toFixed(5)}, {home.location.lng.toFixed(5)}
-                </span>
-              </span>
-            ) : (
-              <span className="vm-home-text">
-                <span className="vm-home-name">{t('settings.homeUnset')}</span>
-                <span className="vm-meta">{t('settings.homeUnsetHint')}</span>
-              </span>
-            )}
-            <Icon name={home ? 'edit' : 'add_location_alt'} size={20} className="vm-text-muted" />
-          </button>
-        </section>
+        {accounts && (
+          <section className="vm-settings-section">
+            <SectionLabel>{t('account.title')}</SectionLabel>
+            <AccountControls />
+            {!signedIn && <div className="vm-settings-hint">{t('account.hint')}</div>}
+          </section>
+        )}
 
         <section className="vm-settings-section">
           <SectionLabel>{t('settings.language')}</SectionLabel>
@@ -145,20 +127,10 @@ export function SettingsScreen({
           </div>
         </section>
 
-        {cloudSync && (
-          <section className="vm-settings-section">
-            <SectionLabel>{t('sync.title')}</SectionLabel>
-            <CloudSyncControls />
-            <div className="vm-settings-hint">{t('sync.hint')}</div>
-          </section>
-        )}
-
         <section className="vm-settings-section">
           <SectionLabel>{t('settings.data')}</SectionLabel>
           <DataImportExportControls onReset={onReset} />
-          {!cloudSync && (
-            <div className="vm-settings-hint">{isDesktop ? t('data.hint') : t('settings.dataHint')}</div>
-          )}
+          {!signedIn && <div className="vm-settings-hint">{isDesktop ? t('data.hint') : t('settings.dataHint')}</div>}
         </section>
       </div>
     </div>

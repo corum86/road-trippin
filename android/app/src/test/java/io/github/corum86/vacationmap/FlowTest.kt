@@ -2,6 +2,7 @@ package io.github.corum86.vacationmap
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -15,10 +16,15 @@ import io.github.corum86.vacationmap.i18n.Lang
 import io.github.corum86.vacationmap.logic.AspectRatioId
 import io.github.corum86.vacationmap.logic.ExportOptions
 import io.github.corum86.vacationmap.logic.RouteDisplayMode
+import io.github.corum86.vacationmap.logic.formatMonthYear
 import io.github.corum86.vacationmap.logic.tripDayCount
+import io.github.corum86.vacationmap.logic.todayIso
 import io.github.corum86.vacationmap.map.exportLayoutSize
 import io.github.corum86.vacationmap.map.renderMapImage
 import io.github.corum86.vacationmap.model.AppJson
+import io.github.corum86.vacationmap.model.DestinationDraft
+import io.github.corum86.vacationmap.model.LatLng
+import io.github.corum86.vacationmap.model.MainLocation
 import io.github.corum86.vacationmap.ui.VacationMapRoot
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
@@ -69,10 +75,25 @@ private fun cannedBackend(request: Request): String? {
             add(buildJsonObject { putJsonObject("content") { putJsonArray("parts") { add(buildJsonObject { put("text", text) }) } } })
         }
     }.toString()
+    // research asks the larger model through the Interactions API, which answers in steps
+    fun interactionAnswer(text: String) = buildJsonObject {
+        putJsonArray("steps") {
+            add(
+                buildJsonObject {
+                    put("type", "model_output")
+                    putJsonArray("content") { add(buildJsonObject { put("type", "text"); put("text", text) }) }
+                },
+            )
+        }
+    }.toString()
     return when (url.host) {
         "generativelanguage.googleapis.com" -> {
             val prompt = Buffer().also { request.body?.writeTo(it) }.readUtf8()
-            geminiAnswer(if ("day-trip destinations" in prompt) SUGGESTIONS else FINDINGS)
+            when {
+                url.pathSegments.last() == "interactions" -> interactionAnswer(FINDINGS)
+                "day-trip destinations" in prompt -> geminiAnswer(SUGGESTIONS)
+                else -> geminiAnswer(FINDINGS)
+            }
         }
         "router.project-osrm.org" -> {
             if ("/table/" !in url.encodedPath) return null
@@ -231,7 +252,9 @@ class FlowTest {
         compose.waitForIdle()
 
         val data = store.data!!
-        assertEquals("Family trip · Oct 2026", data.trip.name)
+        // "5 days" starts the trip today, and its name carries the month it starts
+        assertEquals(todayIso(), data.trip.startDate)
+        assertEquals("Family trip · ${formatMonthYear(todayIso(), Lang.En)}", data.trip.name)
         assertEquals(5, tripDayCount(data.trip))
         assertEquals(90.0, data.trip.preferences?.maxDriveMinutes)
         assertEquals(5, data.trip.suggestions?.size)
@@ -269,25 +292,75 @@ class FlowTest {
     }
 
     @Test
+    fun emptyMapInvitesToThePlanner() {
+        val services = testServices(loadedStore().apply { clearAllData() })
+        val store = services.store
+        compose.setContent { VacationMapRoot(services) }
+
+        // nothing set yet: the planner plans around the home base, so it asks for that first
+        compose.onNodeWithText("Plan your trip").assertIsDisplayed()
+        compose.onNodeWithText("Start trip planner").performClick()
+        compose.onNodeWithText("Set home base").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Cancel").performClick()
+
+        // with a home base the card names it, and a place can still be added by hand
+        store.setMainLocation(MainLocation("Camping — Parga", LatLng(39.285, 20.4)))
+        compose.onNodeWithText("Plan a trip around Parga").assertIsDisplayed()
+        capture("32-map-plan-card")
+        compose.onNodeWithContentDescription("Add destination").performClick()
+        compose.onNodeWithText("Add destination").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Cancel").performClick()
+
+        // the first place brings the carousel back
+        store.addDestination(DestinationDraft("Syvota", LatLng(39.408, 20.24)))
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithText("Start trip planner").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("Syvota").assertIsDisplayed()
+    }
+
+    @Test
     fun researchEveryPlaceFromPlaces() {
         val store = tripStore()
         // two places are enough: they are researched a few seconds apart
         store.data!!.destinations.drop(2).forEach { store.removeDestination(it.id) }
         val (preveza, korfu) = store.data!!.destinations
+        val home = store.data!!.mainLocation!!
         val services = testServices(store, geminiKey = "test-key", http = fakeHttpClient(::cannedBackend))
         compose.setContent { VacationMapRoot(services) }
 
         compose.onNodeWithText("Places").performClick()
         // the research button sits beside "Add destination"
         compose.onNodeWithText("Add destination").assertExists()
+        // the home base heads the list, with nothing to do saved yet
+        compose.onNodeWithText("No things to do saved yet").assertExists()
         capture("21-places-with-research")
         compose.onNodeWithContentDescription("Search with AI").performClick()
-        // the counter is set in capitals
-        waitForText("DESTINATION 1 OF 2", timeoutMs = 60_000)
-        // its name heads the review (and is still in the Places list underneath)
+        // while it runs, a notice above the list says so
+        waitForText("Scouring the internet for you…")
+        capture("21-places-researching")
+        // the home base comes first; the counter is set in capitals
+        waitForText("PLACE 1 OF 3", timeoutMs = 60_000)
+        assertTrue(compose.onAllNodesWithText("Scouring the internet for you…").fetchSemanticsNodes().isEmpty())
+        // its name heads the review (and is still on the base's card underneath)
+        assertEquals(2, compose.onAllNodesWithText(home.name).fetchSemanticsNodes().size)
+        compose.onNodeWithText("Your base").assertExists()
+        capture("22-research-review-base")
+
+        // a find saved to the base goes to the base, not to a place
+        compose.onNodeWithContentDescription("Add “Castle of Parga” to your base").performScrollTo().performClick()
+        compose.onNodeWithText("Added ✓").assertExists()
+        val base = store.data!!.mainLocation!!
+        assertEquals(listOf("Castle of Parga: Walk up for the view over the bay."), base.attractions)
+        assertEquals(1, base.photos.size)
+        assertEquals("https://en.wikipedia.org/wiki/Castle_of_Parga", base.links.single().url)
+        assertEquals(home.location, base.location)
+
+        compose.onNodeWithText("Next →").performClick()
+        compose.onNodeWithText("PLACE 2 OF 3").assertExists()
+        compose.onNodeWithText("Your base").assertDoesNotExist()
         assertEquals(2, compose.onAllNodesWithText(preveza.name).fetchSemanticsNodes().size)
-        // the canned Gemini answers the search-grounded request
-        compose.onNodeWithText("Checked with Google Search").assertExists()
+        // the Android app reads no local guides for its research
+        compose.onNodeWithText("With tips from local guides").assertDoesNotExist()
         compose.onNodeWithText("Castle of Parga").assertExists()
         compose.onNodeWithText("en.wikipedia.org").assertExists()
         capture("22-research-review")
@@ -302,12 +375,17 @@ class FlowTest {
         capture("22-research-review-added")
 
         compose.onNodeWithText("Next →").performClick()
-        compose.onNodeWithText("DESTINATION 2 OF 2").assertExists()
+        compose.onNodeWithText("PLACE 3 OF 3").assertExists()
         assertEquals(2, compose.onAllNodesWithText(korfu.name).fetchSemanticsNodes().size)
         // closing the review returns to Places; the other place was left as it was
         compose.onNodeWithContentDescription("Close").performClick()
-        compose.onNodeWithText("DESTINATION 2 OF 2").assertDoesNotExist()
+        compose.onNodeWithText("PLACE 3 OF 3").assertDoesNotExist()
         compose.onNodeWithText("Add destination").assertExists()
+        // the base's card counts what was saved to it, and opens its things to do
+        compose.onNodeWithText("1 thing to do").performClick()
+        waitForText("THINGS TO DO")
+        compose.onNodeWithText("Castle of Parga: Walk up for the view over the bay.").assertExists()
+        capture("23-base-detail")
         assertEquals(korfu, store.data!!.destinations.first { it.id == korfu.id })
     }
 

@@ -51,16 +51,22 @@ class PlaceSearchTest {
         }
         val services = testServices(tripStore(), http = http)
         compose.setContent { VacationMapRoot(services) }
-        compose.onNodeWithText("Settings").performClick()
-        compose.onNodeWithText("Home Base — Igoumenitsa").performClick()
+        // the trip planner's first step is where the home base can be changed
+        compose.onNodeWithText("Trip").performClick()
+        compose.onNodeWithText("New trip").performClick()
+        compose.onNodeWithText("Change").performClick()
         compose.waitForIdle()
         return services
     }
 
-    /** The form lies over Settings; its fields are the last three on screen: name, latitude, longitude. */
+    /**
+     * The form lies over the planner; its fields are the last five on screen:
+     * name, latitude, longitude, things to do and notes (the base has no
+     * photo or link rows to edit).
+     */
     private fun formField(index: Int): SemanticsNodeInteraction {
         val fields = compose.onAllNodes(hasSetTextAction())
-        return fields[fields.fetchSemanticsNodes().size - 3 + index]
+        return fields[fields.fetchSemanticsNodes().size - 5 + index]
     }
 
     private fun nameField() = formField(0)

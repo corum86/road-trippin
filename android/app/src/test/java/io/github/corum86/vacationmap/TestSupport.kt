@@ -149,6 +149,8 @@ fun testServices(
     lang: io.github.corum86.vacationmap.i18n.Lang = io.github.corum86.vacationmap.i18n.Lang.En,
     geminiKey: String = "",
     http: okhttp3.OkHttpClient = fakeHttpClient(),
+    // the account picker needs a device: by default the user "backs out" of it
+    googleSignIn: io.github.corum86.vacationmap.data.GoogleSignIn = io.github.corum86.vacationmap.data.GoogleSignIn { _, _ -> null },
 ): io.github.corum86.vacationmap.data.AppServices {
     warmUpNativeGraphics()
     useOfflineImages()
@@ -162,10 +164,11 @@ fun testServices(
         wikimedia = wikimedia,
         cloudSync = io.github.corum86.vacationmap.data.CloudSync(
             store,
-            io.github.corum86.vacationmap.net.CloudDataApi(http, "https://example.invalid"),
+            io.github.corum86.vacationmap.net.CloudApi(http, "https://example.invalid"),
             MemorySyncMeta(),
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
         ),
+        googleSignIn = googleSignIn,
         language = io.github.corum86.vacationmap.data.LanguageSetting(null).apply { set(lang) },
     )
 }

@@ -45,17 +45,17 @@ export function LocationFormScreen(props: LocationFormScreenProps) {
   const { t } = useI18n();
   const nameId = useId();
   const isDesktop = variant === 'desktop';
-  const isDestination = props.kind === 'destination';
-  const dest = props.kind === 'destination' ? props.initial : null;
-  const initialLocation = props.initial?.location;
+  // a place and the home base both keep things to do, notes, photos and links
+  const initial = props.initial;
+  const initialLocation = initial?.location;
 
   const [name, setName] = useState(props.initial?.name ?? '');
   const [lat, setLat] = useState(initialLocation ? String(initialLocation.lat) : '');
   const [lng, setLng] = useState(initialLocation ? String(initialLocation.lng) : '');
-  const [attractions, setAttractions] = useState(dest?.attractions.join('\n') ?? '');
-  const [notes, setNotes] = useState(dest?.notes ?? '');
-  const [photos, setPhotos] = useState<Photo[]>(dest?.photos ?? []);
-  const [links, setLinks] = useState<LinkItem[]>(dest?.links ?? []);
+  const [attractions, setAttractions] = useState(initial?.attractions?.join('\n') ?? '');
+  const [notes, setNotes] = useState(initial?.notes ?? '');
+  const [photos, setPhotos] = useState<Photo[]>(initial?.photos ?? []);
+  const [links, setLinks] = useState<LinkItem[]>(initial?.links ?? []);
   const [locationError, setLocationError] = useState(false);
 
   useEffect(() => {
@@ -95,13 +95,7 @@ export function LocationFormScreen(props: LocationFormScreenProps) {
       return;
     }
     const location = { lat: latValue, lng: lngValue };
-    if (props.kind === 'home') {
-      props.onSave({ name: name.trim() || t('form.homeBase'), location });
-      return;
-    }
-    props.onSave({
-      name: name.trim() || t('form.untitledDestination'),
-      location,
+    const content = {
       attractions: attractions
         .split('\n')
         .map((a) => a.trim())
@@ -109,6 +103,15 @@ export function LocationFormScreen(props: LocationFormScreenProps) {
       photos: photos.filter((p) => p.url.trim()),
       links: links.filter((l) => l.url.trim() && l.label.trim()),
       notes: notes.trim() || undefined,
+    };
+    if (props.kind === 'home') {
+      props.onSave({ name: name.trim() || t('form.homeBase'), location, ...content });
+      return;
+    }
+    props.onSave({
+      name: name.trim() || t('form.untitledDestination'),
+      location,
+      ...content,
       routeInfo: props.initial?.routeInfo,
     });
   }
@@ -199,104 +202,100 @@ export function LocationFormScreen(props: LocationFormScreenProps) {
           )}
         </div>
 
-        {isDestination && (
-          <>
-            <label className="vm-field">
-              {t('form.attractions')}
-              <textarea
-                className="vm-input vm-textarea"
-                value={attractions}
-                onChange={(e) => setAttractions(e.target.value)}
-                placeholder={t('form.onePerLine')}
-                rows={3}
-              />
-            </label>
+        <label className="vm-field">
+          {props.kind === 'home' ? t('base.thingsToDo') : t('form.attractions')}
+          <textarea
+            className="vm-input vm-textarea"
+            value={attractions}
+            onChange={(e) => setAttractions(e.target.value)}
+            placeholder={t('form.onePerLine')}
+            rows={3}
+          />
+        </label>
 
-            <label className="vm-field">
-              {t('form.notes')}
-              <textarea
-                className="vm-input vm-textarea"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                rows={3}
-              />
-            </label>
+        <label className="vm-field">
+          {t('form.notes')}
+          <textarea
+            className="vm-input vm-textarea"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            rows={3}
+          />
+        </label>
 
-            <fieldset className="vm-card vm-rows-card">
-              <legend className="vm-section-label">{t('form.photos')}</legend>
-              {photos.map((photo, i) => (
-                <div className="vm-row-fields" key={photo.id}>
-                  <input
-                    className="vm-input vm-input-sm"
-                    value={photo.url}
-                    onChange={(e) => setPhotos(photos.map((p, idx) => (idx === i ? { ...p, url: e.target.value } : p)))}
-                    placeholder="https://…"
-                    inputMode="url"
-                  />
-                  <input
-                    className="vm-input vm-input-sm"
-                    value={photo.caption ?? ''}
-                    onChange={(e) =>
-                      setPhotos(photos.map((p, idx) => (idx === i ? { ...p, caption: e.target.value } : p)))
-                    }
-                    placeholder={t('form.captionPlaceholder')}
-                  />
-                  <button
-                    type="button"
-                    className="vm-circle-btn vm-row-remove"
-                    aria-label={t('form.remove')}
-                    onClick={() => setPhotos(photos.filter((_, idx) => idx !== i))}
-                  >
-                    <Icon name="delete" size={20} />
-                  </button>
-                </div>
-              ))}
+        <fieldset className="vm-card vm-rows-card">
+          <legend className="vm-section-label">{t('form.photos')}</legend>
+          {photos.map((photo, i) => (
+            <div className="vm-row-fields" key={photo.id}>
+              <input
+                className="vm-input vm-input-sm"
+                value={photo.url}
+                onChange={(e) => setPhotos(photos.map((p, idx) => (idx === i ? { ...p, url: e.target.value } : p)))}
+                placeholder="https://…"
+                inputMode="url"
+              />
+              <input
+                className="vm-input vm-input-sm"
+                value={photo.caption ?? ''}
+                onChange={(e) =>
+                  setPhotos(photos.map((p, idx) => (idx === i ? { ...p, caption: e.target.value } : p)))
+                }
+                placeholder={t('form.captionPlaceholder')}
+              />
               <button
                 type="button"
-                className="vm-btn vm-btn-tint-coral vm-btn-sm"
-                onClick={() => setPhotos([...photos, { id: uuidv4(), url: '', caption: '' }])}
+                className="vm-circle-btn vm-row-remove"
+                aria-label={t('form.remove')}
+                onClick={() => setPhotos(photos.filter((_, idx) => idx !== i))}
               >
-                {t('form.addPhoto')}
+                <Icon name="delete" size={20} />
               </button>
-            </fieldset>
+            </div>
+          ))}
+          <button
+            type="button"
+            className="vm-btn vm-btn-tint-coral vm-btn-sm"
+            onClick={() => setPhotos([...photos, { id: uuidv4(), url: '', caption: '' }])}
+          >
+            {t('form.addPhoto')}
+          </button>
+        </fieldset>
 
-            <fieldset className="vm-card vm-rows-card">
-              <legend className="vm-section-label">{t('form.links')}</legend>
-              {links.map((link, i) => (
-                <div className="vm-row-fields" key={link.id}>
-                  <input
-                    className="vm-input vm-input-sm"
-                    value={link.label}
-                    onChange={(e) => setLinks(links.map((l, idx) => (idx === i ? { ...l, label: e.target.value } : l)))}
-                    placeholder={t('form.labelPlaceholder')}
-                  />
-                  <input
-                    className="vm-input vm-input-sm"
-                    value={link.url}
-                    onChange={(e) => setLinks(links.map((l, idx) => (idx === i ? { ...l, url: e.target.value } : l)))}
-                    placeholder="https://…"
-                    inputMode="url"
-                  />
-                  <button
-                    type="button"
-                    className="vm-circle-btn vm-row-remove"
-                    aria-label={t('form.remove')}
-                    onClick={() => setLinks(links.filter((_, idx) => idx !== i))}
-                  >
-                    <Icon name="delete" size={20} />
-                  </button>
-                </div>
-              ))}
+        <fieldset className="vm-card vm-rows-card">
+          <legend className="vm-section-label">{t('form.links')}</legend>
+          {links.map((link, i) => (
+            <div className="vm-row-fields" key={link.id}>
+              <input
+                className="vm-input vm-input-sm"
+                value={link.label}
+                onChange={(e) => setLinks(links.map((l, idx) => (idx === i ? { ...l, label: e.target.value } : l)))}
+                placeholder={t('form.labelPlaceholder')}
+              />
+              <input
+                className="vm-input vm-input-sm"
+                value={link.url}
+                onChange={(e) => setLinks(links.map((l, idx) => (idx === i ? { ...l, url: e.target.value } : l)))}
+                placeholder="https://…"
+                inputMode="url"
+              />
               <button
                 type="button"
-                className="vm-btn vm-btn-tint-coral vm-btn-sm"
-                onClick={() => setLinks([...links, { id: uuidv4(), label: '', url: '' }])}
+                className="vm-circle-btn vm-row-remove"
+                aria-label={t('form.remove')}
+                onClick={() => setLinks(links.filter((_, idx) => idx !== i))}
               >
-                {t('form.addLink')}
+                <Icon name="delete" size={20} />
               </button>
-            </fieldset>
-          </>
-        )}
+            </div>
+          ))}
+          <button
+            type="button"
+            className="vm-btn vm-btn-tint-coral vm-btn-sm"
+            onClick={() => setLinks([...links, { id: uuidv4(), label: '', url: '' }])}
+          >
+            {t('form.addLink')}
+          </button>
+        </fieldset>
         {/* lets the keyboard's "Go"/Enter key submit from single-line inputs */}
         <button type="submit" hidden />
       </form>

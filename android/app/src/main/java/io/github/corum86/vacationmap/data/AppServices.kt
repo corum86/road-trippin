@@ -9,7 +9,7 @@ import io.github.corum86.vacationmap.BuildConfig
 import io.github.corum86.vacationmap.i18n.Lang
 import io.github.corum86.vacationmap.map.OsmTileProvider
 import io.github.corum86.vacationmap.map.TileProvider
-import io.github.corum86.vacationmap.net.CloudDataApi
+import io.github.corum86.vacationmap.net.CloudApi
 import io.github.corum86.vacationmap.net.GeminiService
 import io.github.corum86.vacationmap.net.OsrmService
 import io.github.corum86.vacationmap.net.PhotonService
@@ -51,24 +51,41 @@ class FileDataStorage(file: File) : DataStorage {
 
 class PrefsSyncMetaStorage(private val prefs: SharedPreferences) : SyncMetaStorage {
     override fun read(): SyncMeta? {
-        val syncCode = prefs.getString(KEY_CODE, null) ?: return null
+        if (!prefs.contains(KEY_DIRTY)) return null
+        val userId = prefs.getString(KEY_USER, null)
+        val seenRevision = prefs.contains(KEY_REVISION)
         return SyncMeta(
-            syncCode = syncCode,
-            revision = if (prefs.contains(KEY_REVISION)) prefs.getLong(KEY_REVISION, 0) else null,
-            dirty = prefs.getBoolean(KEY_DIRTY, true),
+            userId = userId,
+            email = if (userId != null) prefs.getString(KEY_EMAIL, null) else null,
+            token = if (userId != null) prefs.getString(KEY_TOKEN, null) else null,
+            revision = if (userId != null && seenRevision) prefs.getLong(KEY_REVISION, 0) else null,
+            // what a build from before accounts saved under a sync code is this device's own to keep
+            dirty = prefs.getBoolean(KEY_DIRTY, true) || (userId == null && seenRevision),
         )
     }
 
     override fun write(meta: SyncMeta) = prefs.edit {
-        putString(KEY_CODE, meta.syncCode)
+        putOrRemove(KEY_USER, meta.userId)
+        putOrRemove(KEY_EMAIL, meta.email)
+        putOrRemove(KEY_TOKEN, meta.token)
         if (meta.revision != null) putLong(KEY_REVISION, meta.revision) else remove(KEY_REVISION)
         putBoolean(KEY_DIRTY, meta.dirty)
+        remove(KEY_LEGACY_CODE)
+    }
+
+    private fun SharedPreferences.Editor.putOrRemove(key: String, value: String?) {
+        if (value != null) putString(key, value) else remove(key)
     }
 
     private companion object {
-        const val KEY_CODE = "sync_code"
+        const val KEY_USER = "account_id"
+        const val KEY_EMAIL = "account_email"
+        const val KEY_TOKEN = "account_token"
         const val KEY_REVISION = "sync_revision"
         const val KEY_DIRTY = "sync_dirty"
+
+        /** the sync code of builds from before accounts */
+        const val KEY_LEGACY_CODE = "sync_code"
     }
 }
 
@@ -103,6 +120,7 @@ class AppServices(
     val gemini: GeminiService,
     val wikimedia: WikimediaService,
     val cloudSync: CloudSync,
+    val googleSignIn: GoogleSignIn,
     val language: LanguageSetting,
 )
 
@@ -126,7 +144,8 @@ fun createAppServices(context: Context, mainScope: CoroutineScope = MainScope())
         photon = PhotonService(http),
         gemini = GeminiService(http, BuildConfig.GEMINI_API_KEY, wikimedia),
         wikimedia = wikimedia,
-        cloudSync = CloudSync(store, CloudDataApi(http, BuildConfig.CLOUD_API_BASE_URL), PrefsSyncMetaStorage(prefs), mainScope),
+        cloudSync = CloudSync(store, CloudApi(http, BuildConfig.CLOUD_API_BASE_URL), PrefsSyncMetaStorage(prefs), mainScope),
+        googleSignIn = CredentialManagerGoogleSignIn(),
         language = LanguageSetting(prefs),
     )
     return services to http

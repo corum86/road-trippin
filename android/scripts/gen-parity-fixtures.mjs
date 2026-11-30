@@ -361,6 +361,20 @@ const migrations = [
     destinations: [],
     trip: { ...explicitTrip, endDate: '2026-07-01', plan: 'oops', preferences: { group: 'solo', ferry: true } },
   },
+  // a home base with things to do of its own (empty lists and junk entries are left out)
+  {
+    version: 4,
+    mainLocation: {
+      ...seed.mainLocation,
+      attractions: ['Old Venetian castle', 7, 'Valtos beach'],
+      photos: [{ id: 'p1', url: 'https://example.org/castle.jpg', caption: 'Castle' }],
+      links: [],
+      notes: 'Rooms above the harbour',
+    },
+    destinations: [],
+    trip: explicitTrip,
+  },
+  { version: 4, mainLocation: { ...seed.mainLocation, attractions: [], photos: [], links: [] }, destinations: [], trip: explicitTrip },
 ];
 for (const input of migrations) {
   record('migrate', [input], JSON.parse(JSON.stringify(store.migrateVacationMapData(structuredClone(input)))));
@@ -419,6 +433,42 @@ const photonAnswers = [
 for (const features of photonAnswers) {
   record('placeMatchesFromPhoton', [features], photon.placeMatchesFromPhoton(features));
 }
+
+// --- interests and the research prompt (last, so the cases above keep their random draws) ---
+const interests = await load('src/services/interests.ts');
+const gemini = await load('src/services/geminiService.ts');
+const randomAnswers = () => ({
+  group: pick(GROUPS),
+  styles: sample(STYLES, 0.4).sort(() => rand() - 0.5),
+  mustHaves: sample(MUSTS, 0.4).sort(() => rand() - 0.5),
+  budget: rand() < 0.3 ? null : int(1, 3),
+});
+const STARTS = [null, '2026-10-12', '2026-07-01', '2027-01-31', '2026-12-05', ''];
+const DESTS = [
+  { name: 'Parga', location: { lat: 39.2853, lng: 20.4002 } },
+  { name: 'Ναύπλιο', location: { lat: 37.5673, lng: 22.8016 } },
+  { name: 'The "Old" Town', location: { lat: -33.5, lng: 151.25 } },
+];
+for (let i = 0; i < 60; i++) {
+  const prefs = rand() < 0.15 ? null : randomAnswers();
+  const start = pick(STARTS);
+  const focus = interests.researchFocus(prefs ?? undefined, start);
+  record('researchFocus', [prefs, start], focus);
+  const dest = pick(DESTS);
+  const lang = pick(['en', 'el']);
+  record('researchPrompt', [dest, lang, focus], gemini.researchPrompt(dest, lang, focus));
+  // what a model might put in "fits": asked and unasked keys, odd case and spacing, junk
+  const fits = [...sample(interests.INTERESTS, 0.4), ...sample([' Family ', 'FOOD', 'shopping', 7, null, 'beach'], 0.3)];
+  record('sanitizeFits', [fits, focus.interests], interests.sanitizeFits(fits, focus.interests));
+}
+// the home base is asked for things to do on the days spent there
+for (const [prefs, lang] of [[null, 'en'], [{ group: 'family', styles: ['food'], mustHaves: ['beach'], budget: 1 }, 'el']]) {
+  const focus = interests.researchFocus(prefs ?? undefined, '2026-07-01');
+  const base = { ...DESTS[0], base: true };
+  record('researchPrompt', [base, lang, focus], gemini.researchPrompt(base, lang, focus));
+}
+record('sanitizeFits', ['family', ['family']], interests.sanitizeFits('family', ['family']));
+record('sanitizeFits', [null, ['family']], interests.sanitizeFits(null, ['family']));
 
 const target = resolve(root, 'android/app/src/test/resources/parity/fixtures.json');
 mkdirSync(dirname(target), { recursive: true });
